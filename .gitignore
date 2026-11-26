@@ -1,0 +1,30 @@
+# Segredos — nunca em commits
+.env
+.env.*
+!.env.example
+
+# Dados, cache e logs (podem ser grandes e contêm respostas de APIs licenciadas)
+data/
+cache/
+logs/
+*.duckdb
+*.duckdb.wal
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# IDE / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

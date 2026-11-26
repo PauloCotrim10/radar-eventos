@@ -1,0 +1,153 @@
+# Radar de Eventos — configuração (sem segredos; esses vão no .env)
+
+general:
+  timezone_display: Europe/Lisbon   # tudo é guardado em UTC
+  language: pt
+  data_dir: ./data                  # sobreposto por RADAR_DATA_DIR no .env
+
+universe:
+  exchanges: [XNYS, XNAS]
+  min_avg_dollar_volume: 2_000_000  # USD/dia, média de 20 dias
+  min_price: 2.0
+  market_cap_buckets:               # USD
+    micro: [0, 300_000_000]
+    small: [300_000_000, 2_000_000_000]
+    mid: [2_000_000_000, 10_000_000_000]
+    large: [10_000_000_000, null]
+  include_delisted_for_backtest: true
+
+sources:
+  quiver:
+    enabled: true
+    base_url: https://api.quiverquant.com/beta
+    max_requests_per_minute: 30     # sem cabeçalhos de limite no smoke test; margem conservadora
+    poll_minutes: 15                # frequência dos módulos Quiver no scheduler
+  massive:
+    enabled: true
+    base_url: https://api.massive.com
+    max_requests_per_minute: 300    # smoke test 2026-11-26: sem 429 nem cabeçalhos de limite; auto-limite
+    history_start: 2021-11-29       # Starter: ~5 anos de histórico diário
+    trades_quotes: false            # 403 em trades/quotes/last trade → sem block trades
+  sec_edgar:
+    enabled: true
+    max_requests_per_second: 8      # limite SEC: 10/s; margem de segurança
+  finnhub:
+    enabled: false                  # liga quando houver chave
+    max_requests_per_minute: 50     # free tier: 60/min
+  kalshi:
+    enabled: false
+  polymarket:
+    enabled: false
+  dod_contracts:
+    enabled: false
+  usaspending:
+    enabled: false
+  finra:                            # short volume diário + short interest quinzenal (grátis)
+    enabled: false
+
+cache:
+  enabled: true
+  ttl_hours:
+    reference: 24
+    historical: 8760                # histórico não muda: 1 ano
+    live: 0.25
+
+strategies:                         # cada módulo liga/desliga sozinho
+  insiders:                         # módulo B
+    enabled: true
+    weight: 1.0
+    cluster_window_days: 30         # compras de vários insiders nesta janela = cluster
+    min_value_single: 50_000        # compra isolada abaixo disto é ignorada
+  contracts:                        # módulo C
+    enabled: true
+    weight: 1.0
+    min_amount: 7_500_000           # soma diária mínima por ticker (USD)
+    min_materiality: 0.01           # ≥1% da receita (ou do market cap, enquanto não há receita)
+  congress:                         # módulo I
+    enabled: true
+    weight: 0.5
+    cluster_window_days: 30
+  money_flow:    { enabled: false, weight: 0.8 }   # módulo J — liga depois de B e C
+  earnings_pead: { enabled: false, weight: 1.0 }
+  prediction:    { enabled: false, weight: 0.5 }
+  structural:    { enabled: false, weight: 0.7 }
+  altdata:       { enabled: false, weight: 0.3 }
+  watchlist:     { enabled: true,  weight: 0.3 }
+  social:        { enabled: false, weight: 0.3 }
+
+money_flow:                         # módulo J — Signal.strategy="money_flow", Signal.sub_type abaixo
+  sub_signals:
+    sched_13d_13g:                  # gatilho quase em tempo real (SEC EDGAR)
+      enabled: true
+      weight: 1.0
+      weight_13g_factor: 0.4        # 13G (passivo) vale 40% de um 13D
+      alert_caps: [small, mid]      # alerta Telegram imediato para 13D novo nestes buckets
+    f13f:                           # confirmação, não gatilho (até 45 dias de atraso)
+      enabled: true
+      weight: 0.5
+      top_fund_percentile: 0.2      # fundos no top 20% de alpha histórico dos 13F
+      min_top_funds_same_quarter: 3
+      use_filing_date: true         # backtest pela data de entrega, nunca pelo fim do trimestre
+    off_exchange:                   # secundário: agregado e ambíguo
+      enabled: true
+      weight: 0.3
+      zscore_threshold: 2.5
+      lookback_days: 60
+    volume_accumulation:
+      enabled: true
+      weight: 0.5
+      volume_multiple: 2.0          # volume > 2x média de 20 dias
+      avg_window_days: 20
+      max_price_drop_pct: 0.0       # preço estável ou a subir
+      indicators: [obv, cmf, vwap]
+      block_trades: false           # Massive Starter não inclui trades individuais (403)
+    short_interest:
+      enabled: true
+      weight: 0.4
+      change_threshold_pct: 0.25
+      squeeze_min_days_to_cover: 5
+    etf_flows:                      # contexto setorial via variação de ações em circulação
+      enabled: true
+      weight: 0.2
+      etfs: [XLK, XLF, XLE, XLV, XLI, XLY, XLP, XLU, XLB, XLRE, XLC, ITA, XAR, SMH, IWM]
+    options_flow:                   # precisa de dados pagos — NÃO ativar sem aprovação
+      enabled: false
+      weight: 0.0
+
+scoring:
+  confluence_bonus_per_extra_strategy: 0.15   # +15% por estratégia independente extra no mesmo sentido
+  confluence_pairs_bonus:                     # bónus extra para combinações específicas
+    money_flow+insiders: 0.20
+    money_flow+contracts: 0.15
+    money_flow+earnings_pead: 0.15
+  priority_combos:                            # alerta prioritário imediato
+    - [insiders:insider_cluster, money_flow:sched_13d, money_flow:volume_accumulation]
+  low_liquidity_penalty: 0.5
+  signal_half_life_days: 5
+  alert_threshold: 70                         # score composto 0–100
+
+alerts:
+  telegram: true
+  max_per_day: 10
+  high_priority_min_strength: 75    # evento prioritário só alerta abaixo do limiar se strength ≥ isto
+  max_signal_age_hours: 48          # só alerta sinais tornados públicos nas últimas 48h
+  source_stale_hours: 36            # alerta de saúde se uma fonte não produz dados há mais tempo
+  high_priority_events: [insider_cluster, material_contract, earnings_surprise, prediction_jump, new_13d_small_mid]
+
+reports:
+  pre_open: "13:30"       # Lisboa — inclui secção "Money flow" (13D/13G, acumulações, short interest, rotação)
+  pre_open_sections: [top_signals, top10, events_today, money_flow, paper_trading]
+  post_close: "21:30"     # Lisboa
+  weekly: "SUN 18:00"
+
+paper_trading:
+  starting_capital: 100_000
+  max_position_pct: 0.04
+  max_sector_pct: 0.25
+  max_open_positions: 15
+  default_stop_loss_pct: 0.10
+  default_take_profit_pct: 0.25
+
+watchlist:
+  sector_machine_vision:
+    tickers: [CGNX, TDY, AXON, MSI, ZBRA, ROK, EMR, KEYS, ADI, NVDA]
