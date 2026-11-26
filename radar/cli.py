@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         radar.health_check()
     elif args.cmd == "run":
         from radar.core.scheduler import build_scheduler
+        radar.send_system("🟢 <b>Radar de Eventos</b> iniciado: módulos " + ", ".join(radar.modules)
+                          + f" a cada {s.get('sources.quiver.poll_minutes', 15)} min.")
         radar.run_all()
         build_scheduler(radar).start()
     return 0

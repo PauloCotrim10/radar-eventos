@@ -32,7 +32,8 @@ def setup_logging(secrets: list[str], log_file=None, level: int = logging.INFO) 
     import warnings
     warnings.filterwarnings("ignore", message="Arrow output on a DB-API result")
     _SECRETS[:] = sorted(set(secrets), key=len, reverse=True)
-    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    # sob pythonw.exe (tarefa agendada, sem consola) sys.stdout é None: só ficheiro
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)] if sys.stdout else []
     if log_file:
         handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
     logging.basicConfig(level=level, format="%(message)s", handlers=handlers, force=True)

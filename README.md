@@ -18,7 +18,23 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Universo + preços | ✅ 20 025 tickers (11 261 ativos), 14,0 M barras diárias desde 2021-11-29, 3 314 com market cap |
 | Módulos B (insiders), C (contratos), I (Congresso) via Quiver | ✅ 1.ª ingestão: 929 / 5 / 850 sinais |
 | Telegram | ✅ teste + 1.º resumo enviado (@Radar_paulo_bot) |
-| Scheduler 24/7 (`python -m radar run`) | ⏳ por arrancar |
+| Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
+
+### Correr 24/7 (Agendador de Tarefas do Windows)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install_task.ps1   # instalar/reinstalar e arrancar
+Get-ScheduledTask -TaskName RadarEventos                             # estado
+Stop-ScheduledTask -TaskName RadarEventos                            # parar
+Start-ScheduledTask -TaskName RadarEventos                           # arrancar
+Unregister-ScheduledTask -TaskName RadarEventos -Confirm:$false      # remover
+```
+
+- Arranca ao iniciar sessão, reinicia a cada 5 min se falhar, avisa no Telegram quando arranca.
+- Só corre com o PC ligado e a sessão iniciada (sem suspensão).
+- Enquanto a tarefa corre, a base DuckDB está bloqueada: para usar `python -m radar top/ingest`
+  à mão, para primeiro a tarefa (`Stop-ScheduledTask`) e volta a arrancá-la no fim.
+- `pythonw.exe` é bloqueado neste PC; a tarefa usa `python.exe` lançado por um PowerShell oculto.
 
 ### Notas de calibração (provisórias, a recalibrar no backtest)
 - Dentro de uma estratégia conta só o sinal mais forte (os sinais de insiders sobrepõem-se: cada Form 4 traz o cluster todo).

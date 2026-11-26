@@ -16,8 +16,7 @@ def build_scheduler(radar) -> BlockingScheduler:
                               job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 600})
     minutes = int(radar.s.get("sources.quiver.poll_minutes", 15))
     for name in radar.modules:
-        sched.add_job(radar.run_module, IntervalTrigger(minutes=minutes), args=[name], id=f"module:{name}",
-                      next_run_time=None)
+        sched.add_job(radar.run_module, IntervalTrigger(minutes=minutes), args=[name], id=f"module:{name}")
     # preços do dia: Massive grouped daily fica disponível depois do fecho (21:00 Lisboa) + atraso
     sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=23, minute=15),
                   id="prices:daily")
