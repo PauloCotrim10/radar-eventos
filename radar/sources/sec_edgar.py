@@ -66,10 +66,71 @@ def parse_current_atom(xml_text: str) -> pl.DataFrame:
         link = e.find("a:link", ATOM_NS)
         href = link.get("href") if link is not None else ""
         acc = re.search(r"(\d{10}-\d{2}-\d{6})", href or "")
+        summary = e.findtext("a:summary", default="", namespaces=ATOM_NS) or ""
         rows.append({"form": normalize_form(m["form"]), "company": m["name"], "cik": m["cik"],
                      "role": m["role"], "updated": e.findtext("a:updated", default="", namespaces=ATOM_NS),
-                     "accession": acc.group(1) if acc else href, "href": href})
+                     "accession": acc.group(1) if acc else href, "href": href,
+                     "items": ITEM_RE.findall(summary)})
     return pl.DataFrame(rows) if rows else pl.DataFrame()
+
+
+ITEM_RE = re.compile(r"Item (\d+\.\d+)")
+
+
+def _x(el, path: str) -> str | None:
+    """Texto de `path/value` (formato dos Form 4) ou de `path` diretamente."""
+    if el is None:
+        return None
+    v = el.findtext(f"{path}/value")
+    if v is None:
+        v = el.findtext(path)
+    v = (v or "").strip()
+    return v or None
+
+
+def _flag(v: str | None) -> bool:
+    return (v or "").strip().lower() in ("1", "true")
+
+
+def parse_form4(xml_text: str, filed_utc: datetime) -> list[dict]:
+    """Form 4 (ownershipDocument) → uma linha por transação não derivada, no formato da Quiver /live/insiders.
+
+    Assim o módulo B usa a mesma deteção de clusters e a deduplicação entre SEC e Quiver é natural
+    (mesmo ticker, nome, data, ações e preço). Acrescenta `is10b5One` (plano 10b5-1 declarado no formulário).
+    """
+    root = ET.fromstring(xml_text.strip())
+    if (root.findtext("documentType") or "").strip() not in ("4", "4/A"):
+        return []
+    ticker = (root.findtext("issuer/issuerTradingSymbol") or "").strip().upper()
+    owner = root.find("reportingOwner")
+    rel = owner.find("reportingOwnerRelationship") if owner is not None else None
+    name = (owner.findtext("reportingOwnerId/rptOwnerName") or "").strip() if owner is not None else ""
+    plan = _flag(root.findtext("aff10b5One"))
+    filed = filed_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000")
+    rows = []
+    for t in root.findall("nonDerivativeTable/nonDerivativeTransaction"):
+        tx_date = _x(t, "transactionDate")
+        shares, price = _x(t, "transactionAmounts/transactionShares"), _x(t, "transactionAmounts/transactionPricePerShare")
+        try:
+            shares_f = float(shares) if shares else None
+            price_f = float(price) if price else None
+        except ValueError:
+            continue
+        rows.append({
+            "Ticker": ticker or None, "Date": f"{tx_date[:10]}T00:00:00.000" if tx_date else None, "Name": name,
+            "AcquiredDisposedCode": _x(t, "transactionAmounts/transactionAcquiredDisposedCode"),
+            "TransactionCode": (t.findtext("transactionCoding/transactionCode") or "").strip() or None,
+            "Shares": shares_f, "PricePerShare": price_f,
+            "SharesOwnedFollowing": float(_x(t, "postTransactionAmounts/sharesOwnedFollowingTransaction") or 0),
+            "fileDate": filed, "officerTitle": (rel.findtext("officerTitle") or "").strip() or None if rel is not None else None,
+            "isDirector": _flag(rel.findtext("isDirector")) if rel is not None else False,
+            "isOfficer": _flag(rel.findtext("isOfficer")) if rel is not None else False,
+            "isTenPercentOwner": _flag(rel.findtext("isTenPercentOwner")) if rel is not None else False,
+            "isOther": _flag(rel.findtext("isOther")) if rel is not None else False,
+            "directOrIndirectOwnership": _x(t, "ownershipNature/directOrIndirectOwnership"),
+            "uploaded": filed, "is10b5One": plan,
+        })
+    return rows
 
 
 def pair_filings(df: pl.DataFrame, universe_ciks: set[str]) -> pl.DataFrame:
@@ -133,6 +194,26 @@ class SecEdgarSource(HttpSource):
         if self.cache and day < date.today():
             self.cache.set(key, text)
         return parse_form_index(text)
+
+    def current_feed(self, form: str, count: int = 100) -> pl.DataFrame:
+        """Feed "getcurrent" de um tipo de formulário (o filtro da SEC é por prefixo: confirmar `form`)."""
+        xml_text = self._text(f"{self.base_url}/cgi-bin/browse-edgar",
+                              {"action": "getcurrent", "type": form, "owner": "include", "count": count,
+                               "output": "atom"})
+        return parse_current_atom(xml_text)
+
+    def form4_rows(self, href: str, filed_utc: datetime) -> list[dict]:
+        """Lê o índice JSON da entrega e o XML do Form 4 (2 pedidos)."""
+        base = href.rsplit("/", 1)[0]
+        self.limiter.wait()
+        r = self.client.get(base + "/index.json")
+        if r.status_code >= 400:
+            raise SourceError(self.name, r.status_code, base)
+        names = [i["name"] for i in r.json().get("directory", {}).get("item", [])]
+        xmls = [n for n in names if n.lower().endswith(".xml")]
+        if not xmls:
+            return []
+        return parse_form4(self._text(f"{base}/{xmls[0]}"), filed_utc)
 
     def current_13dg(self, count: int = 100) -> pl.DataFrame:
         frames = []

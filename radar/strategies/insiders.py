@@ -24,22 +24,30 @@ class InsidersModule(StrategyModule):
     name = "insiders"
     source = "quiver"
 
-    def __init__(self, quiver=None, params=None, ticker_meta=None, price_lookup=None) -> None:
+    def __init__(self, quiver=None, params=None, ticker_meta=None, price_lookup=None, extra_loader=None) -> None:
         super().__init__(params, ticker_meta)
         self.quiver = quiver
         self.price_lookup = price_lookup  # callable(ticker, date) -> retorno 60d antes, para o bónus de "dip"
+        self.extra_loader = extra_loader  # callable() -> linhas no formato Quiver vindas da SEC (tempo quase real)
         p = self.params
         self.window_days = int(p.get("cluster_window_days", 30))
         self.min_value_single = float(p.get("min_value_single", 50_000))
         self.lookback_days = int(p.get("live_lookback_days", 3))
 
     def fetch(self) -> pl.DataFrame:
-        return self.quiver.insiders()
+        """Quiver (completo, ~15 min de atraso) + Form 4 lidos diretamente da SEC (minutos)."""
+        frames = [f for f in (self.quiver.insiders() if self.quiver else pl.DataFrame(),
+                              self.extra_loader() if self.extra_loader else pl.DataFrame()) if not f.is_empty()]
+        if not frames:
+            return pl.DataFrame()
+        return pl.concat(frames, how="diagonal_relaxed") if len(frames) > 1 else frames[0]
 
     def purchases(self, raw: pl.DataFrame) -> pl.DataFrame:
         if raw.is_empty():
             return raw
         df = parse_dt(parse_dt(raw, "Date", "tx_time"), "fileDate", "file_time")
+        if "is10b5One" in df.columns:  # compras dentro de um plano 10b5-1 não são decisão discricionária
+            df = df.filter(~pl.col("is10b5One").fill_null(False))
         df = df.filter((pl.col("TransactionCode") == "P") & (pl.col("AcquiredDisposedCode") == "A")
                        & pl.col("Ticker").is_not_null() & pl.col("file_time").is_not_null())
         if "officerTitle" not in df.columns:
@@ -50,7 +58,14 @@ class InsidersModule(StrategyModule):
                                 .alias("is_ceo_cfo"),
                                 pl.col("Ticker").str.to_uppercase().alias("ticker"))
                   .filter(pl.col("value") > 0)
-                  .unique(subset=["ticker", "Name", "tx_time", "Shares", "PricePerShare"]))
+                  .with_columns(pl.col("Name").str.to_uppercase().str.replace_all(r"[^A-Z ]", "")
+                                .str.replace_all(r"\s+", " ").str.strip_chars().alias("_name_key"),
+                                pl.col("Shares").cast(pl.Float64).round(2).alias("_shares_key"),
+                                pl.col("PricePerShare").cast(pl.Float64).round(4).alias("_price_key"))
+                  .sort("file_time")  # a mesma compra vinda da SEC e da Quiver: fica a 1.ª entrega
+                  .unique(subset=["ticker", "_name_key", "tx_time", "_shares_key", "_price_key"], keep="first",
+                          maintain_order=True)
+                  .drop("_name_key", "_shares_key", "_price_key"))
 
     def detect(self, raw: pl.DataFrame) -> pl.DataFrame:
         buys = self.purchases(raw)

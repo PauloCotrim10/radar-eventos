@@ -43,37 +43,123 @@ class Radar:
                                                 s.get("sources.massive.max_requests_per_minute", 300), s.cache_dir)
         self.scoring = ScoringConfig.from_settings(s.raw)
         self.meta = ticker_meta(self.store)
+        self.sec = self._build_sec()
         self.bus = EventBus()
         self.bus.subscribe(self._on_signals)
         self.modules = self._build_modules()
+
+    def _build_sec(self):
+        if not self.s.get("sources.sec_edgar.enabled", True):
+            return None
+        from radar.sources.base import SourceError
+        from radar.sources.sec_edgar import SecEdgarSource
+        try:
+            return SecEdgarSource(self.s.secrets.sec_user_agent, self.s.get("sources.sec_edgar.max_requests_per_second", 8),
+                                  self.s.cache_dir)
+        except SourceError as exc:
+            log.warning("sec_disabled", reason=str(exc))
+            return None
 
     def _build_modules(self) -> dict[str, StrategyModule]:
         cfg = self.s.get("strategies", {})
         mods: dict[str, StrategyModule] = {}
         if cfg.get("insiders", {}).get("enabled"):
+            from radar.strategies.sec_realtime import sec_insider_rows
+            extra = (lambda: sec_insider_rows(self.store)) if (self.sec and cfg["insiders"].get("sec_realtime", True)) else None
             mods["insiders"] = InsidersModule(self.quiver, cfg["insiders"], self.meta,
-                                              price_lookup=lambda t, d: trailing_return(self.store, t, d, 60))
+                                              price_lookup=lambda t, d: trailing_return(self.store, t, d, 60),
+                                              extra_loader=extra)
+        if cfg.get("prediction", {}).get("enabled"):
+            from radar.core.prices import last_return
+            from radar.sources.prediction import KalshiSource, PolymarketSource
+            from radar.strategies.prediction import PredictionModule
+            kalshi = KalshiSource(cache_dir=self.s.cache_dir) if self.s.get("sources.kalshi.enabled") else None
+            poly = PolymarketSource(cache_dir=self.s.cache_dir) if self.s.get("sources.polymarket.enabled") else None
+            mods["prediction"] = PredictionModule(cfg["prediction"], self.meta, kalshi=kalshi, polymarket=poly,
+                                                  ret_lookup=lambda t: last_return(self.store, t))
+        if cfg.get("sec_8k", {}).get("enabled") and self.sec is not None:
+            from radar.strategies.sec_realtime import EightKModule
+            mods["sec_8k"] = EightKModule(self.sec, cfg["sec_8k"], self.meta)
+        self.finnhub = None
+        if self.s.secrets.finnhub_api_key and self.s.get("sources.finnhub.enabled", True):
+            from radar.sources.finnhub import FinnhubSource
+            self.finnhub = FinnhubSource(self.s.secrets.finnhub_api_key,
+                                         self.s.get("sources.finnhub.max_requests_per_minute", 50), self.s.cache_dir)
         if cfg.get("contracts", {}).get("enabled"):
-            mods["contracts"] = ContractsModule(self.quiver, cfg["contracts"], self.meta)
+            from radar.strategies.contracts import dod_contract_rows
+            extra = (lambda: dod_contract_rows(self.store)) if self.s.get("sources.dod_contracts.enabled") else None
+            mods["contracts"] = ContractsModule(self.quiver, cfg["contracts"], self.meta, extra_loader=extra,
+                                                revenue_lookup=self._revenue if self.finnhub else None)
+        if cfg.get("earnings_pead", {}).get("enabled"):
+            if self.finnhub is None:
+                log.warning("earnings_disabled", reason="FINNHUB_API_KEY em falta no .env")
+            else:
+                from radar.strategies.earnings import EarningsModule, prices_window_loader
+                mods["earnings_pead"] = EarningsModule(self.finnhub, cfg["earnings_pead"], self.meta,
+                                                       prices_loader=prices_window_loader(self.store))
         if cfg.get("congress", {}).get("enabled"):
             mods["congress"] = CongressModule(self.quiver, cfg["congress"], self.meta)
         if cfg.get("money_flow", {}).get("enabled"):
-            from radar.sources.base import SourceError
             from radar.sources.finra import FinraSource
-            from radar.sources.sec_edgar import SecEdgarSource
             from radar.strategies.money_flow import MoneyFlowModule, prices_loader_from_store
-            try:
-                sec = SecEdgarSource(self.s.secrets.sec_user_agent, self.s.get("sources.sec_edgar.max_requests_per_second", 8),
-                                     self.s.cache_dir)
-            except SourceError as exc:
-                log.warning("sec_disabled", reason=str(exc))
-                sec = None
             mods["money_flow"] = MoneyFlowModule(
                 self.s.get("money_flow", {}), self.meta, prices_loader=prices_loader_from_store(self.store),
-                quiver=self.quiver, finra=FinraSource(self.s.cache_dir), sec=sec, massive=self.massive)
+                quiver=self.quiver, finra=FinraSource(self.s.cache_dir), sec=self.sec, massive=self.massive)
             from radar.strategies.fund_alpha import load_weights
             mods["money_flow"].fund_weights = load_weights(self.store)
         return mods
+
+    def _revenue(self, ticker: str) -> float | None:
+        """Receita anual (Finnhub, cache 30 dias) para a materialidade dos contratos; None se falhar."""
+        try:
+            return self.finnhub.annual_revenue(ticker)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("revenue_failed", ticker=ticker, error=str(exc)[:120])
+            return None
+
+    # ------------------------------------------------------------------ SEC em tempo quase real
+    def poll_sec_form4(self) -> int:
+        """Form 4 novos na SEC → raw_events; se houver compras novas, corre logo o módulo B."""
+        if self.sec is None or "insiders" not in self.modules:
+            return 0
+        from radar.strategies.sec_realtime import poll_form4
+        ciks = {str(m["cik"]).zfill(10) for m in self.meta.values() if m.get("cik")}
+        try:
+            res = poll_form4(self.store, self.sec, ciks, int(self.s.get("sources.sec_edgar.form4_feed_count", 100)))
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("sec:form4", ok=False, error=str(exc))
+            log.error("form4_poll_failed", error=str(exc)[:300])
+            return 0
+        self.store.record_health("sec:form4", ok=True, rows=res["feed"])  # saúde = o feed responde
+        if res["purchases"]:
+            self.run_module("insiders")
+        return res["purchases"]
+
+    def poll_dod(self) -> int:
+        """Anúncios de contratos do DoD → raw_events; se houver contratos mapeados, corre o módulo C."""
+        if "contracts" not in self.modules or not self.s.get("sources.dod_contracts.enabled"):
+            return 0
+        from pathlib import Path
+
+        from radar.sources.dod import DodSource, build_name_index, load_aliases
+        from radar.strategies.contracts import poll_dod
+        if not hasattr(self, "_dod"):
+            root = Path(__file__).resolve().parents[1]
+            self._dod = DodSource(self.s.cache_dir)
+            self._dod_aliases = load_aliases(root / self.s.get("sources.dod_contracts.aliases_file", "dod_aliases.yaml"))
+            names = self.store.query("SELECT ticker, name FROM tickers WHERE active AND type IN ('CS', 'ADRC') "
+                                     "AND name IS NOT NULL")
+            self._dod_names = build_name_index(dict(zip(names["ticker"], names["name"])))
+        try:
+            res = poll_dod(self.store, self._dod, self._dod_aliases, self._dod_names)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("dod:contracts", ok=False, error=str(exc))
+            log.error("dod_poll_failed", error=str(exc)[:300])
+            return 0
+        self.store.record_health("dod:contracts", ok=True, rows=res["awards"])
+        if res["mapped"]:
+            self.run_module("contracts")
+        return res["mapped"]
 
     # ------------------------------------------------------------------ 13F: ranking de fundos por alpha
     def _fund_cfg(self) -> dict:
@@ -260,7 +346,7 @@ class Radar:
         for r in self.store.query("SELECT * FROM source_health").iter_rows(named=True):
             if (r["consecutive_failures"] or 0) >= 3:
                 problems.append(f"❌ {r['source']}: {r['consecutive_failures']} falhas seguidas — {r['last_error']}")
-            elif r["last_nonempty"] and not r["source"].startswith("money_flow:") and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
+            elif r["last_nonempty"] and not r["source"].startswith(("money_flow:", "sec:", "dod:")) and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
                 problems.append(f"⚠️ {r['source']}: sem dados há mais de {stale_h:.0f}h")
         if problems:
             self.send_system("<b>Saúde das fontes</b>\n" + "\n".join(problems))

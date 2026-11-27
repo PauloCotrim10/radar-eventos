@@ -7,7 +7,7 @@ Estado detalhado: `README.md`.
 ## Onde estamos
 - Dia 1 completo + módulo J (money flow) ligado; commits em `main` (último: módulo J).
 - Radar 24/7 via tarefa agendada `RadarEventos` (`scripts/install_task.ps1`), alertas Telegram a funcionar.
-- 52 testes a passar (`python -m pytest -q`).
+- 70 testes a passar (`python -m pytest -q`).
 - Dados (fora do git): `radar.duckdb` (~660 MB: universo 20k tickers, 14 M barras diárias desde 2021-11-29,
   sinais, scores, alertas) + `cache/` (~420 MB de respostas HTTP). Copiá-los evita refazer o bootstrap.
 
@@ -19,8 +19,11 @@ Estado detalhado: `README.md`.
    **A verificar:** o backfill corre em segundo plano (~10 h, job `money_flow:f13f_history`); depois do ranking
    das 02:30 correr `python -m radar funds --n 20` (com a tarefa parada) e ver se o top faz sentido
    (nº de compras, alpha, pesos). Afinar `min_buys`, `prior_buys`, `alpha_scale` no backtest do Dia 3.
-3. **Dia 2:** B e C quase em tempo real (Form 4 / 8-K na SEC, DoD), E (Finnhub — falta `FINNHUB_API_KEY`),
-   G (Kalshi/Polymarket). Depois Dia 3 backtest (incl. cada sub-sinal J), Dia 4 resumos/dashboard/paper (Alpaca).
+3. ~~**Dia 2**~~ — feito em 2026-11-27 (ver README "Dia 2 — tempo quase real"): Form 4 + 8-K pela SEC (2 min),
+   contratos do DoD (30 min), Kalshi/Polymarket (15 min), PEAD com Finnhub. **Falta:** o utilizador criar a
+   `FINNHUB_API_KEY` (finnhub.io, grátis) e pô-la no `.env`; depois reiniciar a tarefa → o módulo E e a receita
+   para a materialidade dos contratos ligam sozinhos. Rever `prediction_markets.yaml` (exposições provisórias).
+4. **Dia 3:** backtest (insiders, contratos, Congresso, PEAD, 8-K, cada sub-sinal J); Dia 4 resumos/dashboard/paper (Alpaca).
 
 ## Decisões em vigor (não mudar sem perguntar)
 - Só sinais e paper trading; nenhuma ordem real. Nenhum serviço pago novo sem aprovação.
@@ -47,4 +50,5 @@ Estado detalhado: `README.md`.
   `OneDrive\...\RadarEventos\data` e pode ser apagado), venv em `%USERPROFILE%\.venvs\radar-eventos`,
   tarefa `RadarEventos` em `Running`. 44 testes OK; Telegram OK.
 - 13D/13G a funcionar (SEC_USER_AGENT preenchido): 164 sinais na 1.ª corrida → item 1 de "Por fazer" feito.
-- Ranking de fundos 13F implementado (item 2); 52 testes. Ainda sem commit.
+- Ranking de fundos 13F implementado (item 2); commit 2c4878a.
+- Dia 2 implementado e a correr (70 testes). Git instalado neste PC (C:\Program Files\Git).

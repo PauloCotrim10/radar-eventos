@@ -1,0 +1,56 @@
+# Módulo C — nomes de empresas/subsidiárias nos anúncios do DoD → ticker cotado.
+# Verificado primeiro (regex, sem distinção de maiúsculas); se nada bater, tenta-se o nome exato (normalizado)
+# da referência de tickers. Empresas privadas ou estrangeiras sem ação nos EUA não entram.
+aliases:
+  'lockheed martin|sikorsky': LMT
+  'raytheon|\brtx\b|pratt (&|and) whitney|collins aerospace': RTX
+  'northrop grumman': NOC
+  'general dynamics|electric boat|bath iron works|gulfstream|\bnassco\b': GD
+  '\bboeing\b|\binsitu\b': BA
+  'huntington ingalls|ingalls shipbuilding|newport news shipbuilding': HII
+  'l3harris|l3 technologies|harris corp|aerojet rocketdyne': LHX
+  '\bleidos\b': LDOS
+  'booz allen': BAH
+  '\bcaci\b': CACI
+  'science applications international|\bsaic\b': SAIC
+  '\bkbr\b|kellogg brown (&|and) root': KBR
+  '\bamentum\b': AMTM
+  '\bparsons (government|corp)': PSN
+  '\bv2x\b|vectrus': VVX
+  'textron|bell textron|textron aviation': TXT
+  'honeywell': HON
+  'general electric|ge aerospace|ge aviation': GE
+  'oshkosh': OSK
+  'aerovironment': AVAV
+  'kratos': KTOS
+  'mercury systems': MRCY
+  'curtiss-wright|curtiss wright': CW
+  'transdigm': TDG
+  'palantir': PLTR
+  'jacobs (technology|engineering|solutions)': J
+  '\bfluor\b': FLR
+  '\baecom\b': ACM
+  'tetra tech': TTEK
+  'bwx technologies|bwxt': BWXT
+  'leonardo drs|\bdrs\b': DRS
+  'teledyne': TDY
+  'rocket lab': RKLB
+  'iridium': IRDM
+  'viasat': VSAT
+  'mckesson': MCK
+  'cardinal health': CAH
+  'humana military': HUM
+  'health net federal': CNC
+  'sierra space': ''
+  'moog inc': MOG.A
+  'axon enterprise': AXON
+  'motorola solutions': MSI
+  'zebra technologies': ZBRA
+  'keysight': KEYS
+  'cognex': CGNX
+  'oracle': ORCL
+  'microsoft': MSFT
+  'amazon web services': AMZN
+  'ibm|international business machines': IBM
+  'accenture federal': ACN
+  'deloitte': ''

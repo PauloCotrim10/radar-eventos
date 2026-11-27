@@ -14,13 +14,14 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Python 3.12 + venv (`%USERPROFILE%\.venvs\radar-eventos`, fora do OneDrive) | ✅ |
 | Chaves Quiver + Massive no `.env` | ✅ |
 | Smoke test (`scripts/smoke_test.py`) | ✅ 2026-11-26 — Massive: 5 anos diário, sem trades/quotes; Quiver: insiders, congresso, contratos, lobbying, 13F changes, off-exchange, patentes |
-| Core (Signal, DuckDB, bus, scoring, universo, scheduler) | ✅ 52 testes (incl. módulo J e ranking 13F) |
+| Core (Signal, DuckDB, bus, scoring, universo, scheduler) | ✅ 70 testes (incl. módulo J, ranking 13F e Dia 2) |
 | Universo + preços | ✅ 20 025 tickers (11 261 ativos), 14,0 M barras diárias desde 2021-11-29, 3 314 com market cap |
 | Módulos B (insiders), C (contratos), I (Congresso) via Quiver | ✅ 1.ª ingestão: 929 / 5 / 850 sinais |
 | Telegram | ✅ teste + 1.º resumo enviado (@Radar_paulo_bot) |
 | Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
 | Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. 13D/13G ligado em 2026-11-27 (164 sinais na 1.ª corrida). |
 | Ranking de fundos 13F por alpha | ✅ código + testes (2026-11-27); histórico a descarregar em segundo plano (~10 h), 1.º ranking útil às 02:30 depois de acabar |
+| **Dia 2** (2026-11-27) | ✅ B em tempo quase real (Form 4 + 8-K pela SEC, a cada 2 min), C com anúncios do DoD (30 min), G Kalshi/Polymarket (15 min). ⏳ E (PEAD) pronto mas parado até haver `FINNHUB_API_KEY`. 1.ª corrida: 9 compras de insiders, 9 sinais 8-K, 16 contratos DoD mapeados |
 
 ### Correr 24/7 (Agendador de Tarefas do Windows)
 
@@ -58,6 +59,16 @@ Unregister-ScheduledTask -TaskName RadarEventos -Confirm:$false      # remover
 | 8 | D. Dados alternativos | Wikipedia, Google Trends, GDELT, App Store RSS, patentes (Quiver) |
 | 9 | H. Watchlist do setor + notas manuais | — |
 | 10 | A. Social alpha | YouTube, Bluesky, Mastodon, HN; X/TikTok só com aprovação |
+
+### Dia 2 — tempo quase real
+
+| Módulo | Fonte e frequência | Como funciona |
+|---|---|---|
+| **B. Insiders** (`sec_realtime.py`) | Feed "getcurrent" da SEC, Form 4, a cada 2 min | Só emissores do universo; 2 pedidos por entrega (índice + XML). As compras "P" são convertidas para o formato Quiver e juntam-se às da Quiver (~15 min de atraso) no mesmo módulo: a mesma compra conta uma vez (ticker + nome + data + ações + preço), fica a hora de entrega mais cedo. Compras em planos 10b5-1 (`aff10b5One`) são ignoradas. Entregas lidas em `raw_events` (`sec/form4`). |
+| **B. 8-K** (estratégia `sec_8k`) | Feed SEC 8-K, a cada 2 min (os Items vêm no feed, sem pedidos extra) | Items com leitura direcional: 1.01 contrato material (+), 1.02 fim de contrato (−), 1.03 falência (−−), 1.05 ciberataque (−), 2.01 aquisição concluída (+), 2.05 reestruturação (−), 2.06 imparidade (−), 3.01 aviso de delisting (−), 4.01 troca de auditor (−), 4.02 reexpressão de contas (−−), 5.01 mudança de controlo (+). +15 em small/mid caps; emendas valem metade. Só empresas com market cap no universo. |
+| **C. Contratos DoD** (`dod.py`) | RSS de contratos do war.gov (ex-defense.gov), a cada 30 min; publicado ~22:00 Lisboa | Cada parágrafo é um contrato ≥ $7,5M. Empresa → ticker por `dod_aliases.yaml` (subsidiárias: Electric Boat → GD, Sikorsky → LMT, …) e depois pelo nome exato normalizado. Contratos com vários adjudicatários ("will compete") são ignorados. Entram no módulo C com `sub_type = "dod"`. **USAspending não é usada:** os contratos do DoD só lá aparecem com 90 dias de atraso. |
+| **E. Resultados / PEAD** (`earnings.py`) | Finnhub (calendário com EPS/receita reais vs estimados), 23:45 seg–sex | Surpresa de EPS ≥ 10% (ou receita ≥ 3%) **e** confirmação no dia de reação: retorno vs SPY ≥ 3% no mesmo sentido com volume ≥ 1,5×. "amc" → reação na sessão seguinte. Horizonte 60 dias. Com a chave, a Finnhub dá também a receita anual para a materialidade dos contratos (em vez do market cap). **Parado até haver `FINNHUB_API_KEY`.** |
+| **G. Prediction markets** (`prediction.py`) | Kalshi + Polymarket (APIs públicas), a cada 15 min | Mercados e tickers expostos em `prediction_markets.yaml` (lista inicial provisória). Sinal quando a probabilidade muda ≥ 10 pontos em 24h (as APIs dão o preço de há 24h) e o ticker ainda não reagiu no último fecho (< 1% no sentido esperado). |
 
 ### J. Money flow / smart money
 
@@ -114,9 +125,12 @@ num mês são tratadas como desdobramentos, não fluxos.
 radar/
   core/        config, logging (com remoção de segredos), signal, store (DuckDB), bus, scoring,
                universe, prices, scheduler
-  sources/     base (rate limit + retries + cache em disco), massive, quiver, sec_edgar, finra
-  strategies/  base (StrategyModule), insiders (B), contracts (C), congress (I), money_flow (J),
-               fund_alpha (ranking de fundos 13F)
+  sources/     base (rate limit + retries + cache em disco), massive, quiver, sec_edgar, finra,
+               dod, finnhub, prediction (Kalshi, Polymarket)
+  strategies/  base (StrategyModule), insiders (B), sec_realtime (Form 4 + 8-K), contracts (C, + DoD),
+               congress (I), earnings (E), prediction (G), money_flow (J), fund_alpha (ranking 13F)
+prediction_markets.yaml   mercados de previsão → tickers expostos (módulo G)
+dod_aliases.yaml          empresas/subsidiárias nos anúncios do DoD → ticker (módulo C)
   alerts/      telegram (modo outbox sem token), formatting (PT, Europe/Lisbon)
   app.py       orquestração: módulos → bus → DuckDB + scoring + alertas
   cli.py       python -m radar {ingest,top,moneyflow,funds,rescore,test-alert,health,run}

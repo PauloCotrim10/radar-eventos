@@ -15,10 +15,22 @@ def build_scheduler(radar) -> BlockingScheduler:
     sched = BlockingScheduler(timezone="Europe/Lisbon",
                               job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 600})
     minutes = int(radar.s.get("sources.quiver.poll_minutes", 15))
+    sec_minutes = float(radar.s.get("sources.sec_edgar.poll_minutes", 2))
+    fast = {"sec_8k": sec_minutes}  # módulos com fonte própria em tempo quase real
     for name in radar.modules:
         if name == "money_flow":
             continue
-        sched.add_job(radar.run_module, IntervalTrigger(minutes=minutes), args=[name], id=f"module:{name}")
+        if name == "earnings_pead":  # precisa do fecho do dia de reação: depois dos preços (23:15)
+            trig = CronTrigger(day_of_week="mon-fri", hour=23, minute=45)
+        else:
+            trig = IntervalTrigger(minutes=fast.get(name, minutes))
+        sched.add_job(radar.run_module, trig, args=[name], id=f"module:{name}")
+    if getattr(radar, "sec", None) is not None and "insiders" in radar.modules:
+        sched.add_job(radar.poll_sec_form4, IntervalTrigger(minutes=sec_minutes), id="sec:form4")
+    if radar.s.get("sources.dod_contracts.enabled") and "contracts" in radar.modules:
+        # o DoD publica por volta das 17:00 de Washington (22:00 Lisboa); RSS de 30 em 30 min chega
+        sched.add_job(radar.poll_dod, IntervalTrigger(minutes=int(radar.s.get("sources.dod_contracts.poll_minutes", 30))),
+                      id="dod:contracts")
     if "money_flow" in radar.modules:
         mf = [  # (sub-sinal, trigger) — horas de Lisboa
             ("sched_13d_13g", IntervalTrigger(minutes=minutes)),

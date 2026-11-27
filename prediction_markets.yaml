@@ -1,0 +1,56 @@
+# Módulo G — mapa mercado de previsão → ações/ETFs expostos.
+#
+# Cada entrada escolhe mercados numa plataforma e diz que tickers reagem a uma SUBIDA da probabilidade do "Yes":
+#   sign: +1  → o ticker tende a subir quando a probabilidade sobe
+#   sign: -1  → o ticker tende a descer
+# Sinal: |variação 24h| ≥ min_change (config.yaml) e o ticker ainda não reagiu no último fecho.
+#
+# Kalshi:     series (obrigatório) + title_regex (opcional) — ver https://kalshi.com (ticker da série no URL)
+# Polymarket: search (texto) + title_regex (obrigatório, para não apanhar mercados errados)
+#
+# ⚠️ Lista inicial e provisória: as exposições são leituras gerais de mercado, a validar no backtest.
+
+markets:
+  - id: us_recession
+    name: Recessão nos EUA
+    platform: kalshi
+    series: KXRECSSNBER
+    exposures:
+      - {ticker: IWM, sign: -1}
+      - {ticker: XLY, sign: -1}
+      - {ticker: XLF, sign: -1}
+      - {ticker: XLP, sign: 1}
+      - {ticker: XLU, sign: 1}
+
+  - id: fed_cut
+    name: Fed corta juros na próxima reunião
+    platform: polymarket
+    search: Fed decision
+    title_regex: '(?i)fed.*(decrease|cut)'
+    exposures:
+      - {ticker: IWM, sign: 1}
+      - {ticker: XHB, sign: 1}
+      - {ticker: KRE, sign: 1}
+      - {ticker: XLRE, sign: 1}
+
+  - id: fed_hike
+    name: Fed sobe juros na próxima reunião
+    platform: polymarket
+    search: Fed decision
+    title_regex: '(?i)fed.*(increase|hike)'
+    exposures:
+      - {ticker: IWM, sign: -1}
+      - {ticker: XHB, sign: -1}
+      - {ticker: XLRE, sign: -1}
+
+  - id: us_shutdown
+    name: Shutdown do governo dos EUA
+    platform: polymarket
+    search: government shutdown
+    # só "vai haver shutdown?"; exclui mercados invertidos ("no shutdown"), de contagem ("exactly 2") e de agências
+    title_regex: '(?i)^(?!.*\b(no|exactly|or more|nasa)\b).*government shutdown'
+    exposures:
+      - {ticker: ITA, sign: -1}
+      - {ticker: BAH, sign: -1}
+      - {ticker: CACI, sign: -1}
+      - {ticker: SAIC, sign: -1}

@@ -31,16 +31,20 @@ sources:
   sec_edgar:
     enabled: true
     max_requests_per_second: 8      # limite SEC: 10/s; margem de segurança
-  finnhub:
-    enabled: false                  # liga quando houver chave
+    poll_minutes: 2                 # feeds "getcurrent" de Form 4 e 8-K (tempo quase real)
+    form4_feed_count: 100           # entradas por leitura do feed (cada entrega aparece 2x)
+  finnhub:                          # só é usado se houver FINNHUB_API_KEY no .env
+    enabled: true
     max_requests_per_minute: 50     # free tier: 60/min
-  kalshi:
-    enabled: false
-  polymarket:
-    enabled: false
-  dod_contracts:
-    enabled: false
-  usaspending:
+  kalshi:                           # dados de mercado públicos, sem chave
+    enabled: true
+  polymarket:                       # Gamma API pública, sem chave
+    enabled: true
+  dod_contracts:                    # anúncios diários do DoD (war.gov RSS), contratos ≥ $7,5M; ~22:00 Lisboa
+    enabled: true
+    poll_minutes: 30
+    aliases_file: dod_aliases.yaml  # subsidiárias → ticker (ex.: Electric Boat → GD)
+  usaspending:                      # não usado em tempo real: contratos do DoD só aparecem com 90 dias de atraso
     enabled: false
   finra:                            # short volume diário + short interest quinzenal (grátis)
     enabled: false
@@ -58,6 +62,11 @@ strategies:                         # cada módulo liga/desliga sozinho
     weight: 1.0
     cluster_window_days: 30         # compras de vários insiders nesta janela = cluster
     min_value_single: 50_000        # compra isolada abaixo disto é ignorada
+    sec_realtime: true              # junta os Form 4 lidos da SEC (minutos) aos da Quiver (~15 min); dedup automático
+  sec_8k:                           # módulo B (8-K materiais via feed SEC): Items 1.01–5.01 com leitura direcional
+    enabled: true
+    weight: 0.6
+    feed_count: 100
   contracts:                        # módulo C
     enabled: true
     weight: 1.0
@@ -68,8 +77,22 @@ strategies:                         # cada módulo liga/desliga sozinho
     weight: 0.5
     cluster_window_days: 30
   money_flow:    { enabled: true,  weight: 0.8 }   # módulo J (parâmetros na secção money_flow abaixo)
-  earnings_pead: { enabled: false, weight: 1.0 }
-  prediction:    { enabled: false, weight: 0.5 }
+  earnings_pead:                    # módulo E (Finnhub + preços Massive); corre 23:45 seg–sex; precisa de FINNHUB_API_KEY
+    enabled: true
+    weight: 1.0
+    lookback_days: 4                # calendário de resultados dos últimos N dias
+    min_eps_surprise: 0.10          # |EPS real − estimado| / |estimado| ≥ 10%
+    min_rev_surprise: 0.03          # ou receita ≥ 3% acima/abaixo
+    min_abnormal_return: 0.03       # confirmação: retorno vs SPY ≥ 3% no mesmo sentido no dia de reação
+    min_volume_multiple: 1.5        # ... com volume ≥ 1,5× a média de 20 dias
+    benchmark: SPY
+  prediction:                       # módulo G (Kalshi + Polymarket); mapa em prediction_markets.yaml
+    enabled: true
+    weight: 0.5
+    mapping_file: prediction_markets.yaml
+    min_change: 0.10                # ≥ 10 pontos de probabilidade em 24h
+    min_volume_24h: { kalshi: 500, polymarket: 10000 }   # contratos (Kalshi) / USD (Polymarket)
+    reaction_threshold: 0.01        # o ticker "já reagiu" se o último fecho andou ≥ 1% no sentido esperado
   structural:    { enabled: false, weight: 0.7 }
   altdata:       { enabled: false, weight: 0.3 }
   watchlist:     { enabled: true,  weight: 0.3 }

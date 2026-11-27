@@ -45,6 +45,14 @@ def trailing_return(store: Store, ticker: str, on: date, days: int = 60) -> floa
     return float(r[0]) if r and r[0] is not None else None
 
 
+def last_return(store: Store, ticker: str) -> float | None:
+    """Retorno do último fecho face ao anterior (None se não houver dois fechos)."""
+    r = store.query("SELECT close FROM prices_daily WHERE ticker = ? ORDER BY date DESC LIMIT 2", [ticker.upper()])
+    if r.height < 2 or not r["close"][1]:
+        return None
+    return float(r["close"][0] / r["close"][1] - 1)
+
+
 def last_close(store: Store, ticker: str) -> tuple[date, float] | None:
     r = store.one("SELECT date, close FROM prices_daily WHERE ticker = ? ORDER BY date DESC LIMIT 1", [ticker])
     return (r[0], float(r[1])) if r else None
