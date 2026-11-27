@@ -9,6 +9,7 @@ entrega (Filed by).
 from __future__ import annotations
 
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -157,7 +158,7 @@ def pair_filings(df: pl.DataFrame, universe_ciks: set[str]) -> pl.DataFrame:
                     "filer": filer[0]["company"] if filer else None,
                     "filed": s.get("updated") or s.get("date_filed"),
                     "url": s.get("href") or f"https://www.sec.gov/Archives/{s.get('filename', '')}"})
-    return pl.DataFrame(out) if out else pl.DataFrame()
+    return pl.DataFrame(out, infer_schema_length=None) if out else pl.DataFrame()
 
 
 class SecEdgarSource(HttpSource):
@@ -171,11 +172,23 @@ class SecEdgarSource(HttpSource):
                          per_second * 60, cache_dir, client=client)
 
     def _text(self, url: str, params: dict | None = None) -> str:
-        self.limiter.wait()
-        r = self.client.get(url, params=params)
-        if r.status_code >= 400:
-            raise SourceError(self.name, r.status_code, r.text[:120])
-        return r.text
+        """GET de texto com repetições (429/5xx e erros de rede), como no HttpSource.get_json."""
+        last: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            self.limiter.wait()
+            try:
+                r = self.client.get(url, params=params)
+            except httpx.TransportError as exc:
+                last = exc
+                time.sleep(min(60, 2 ** attempt))
+                continue
+            if r.status_code in self.retry_statuses and attempt < self.max_retries:
+                time.sleep(float(r.headers.get("retry-after") or min(60, 2 ** (attempt + 1))))
+                continue
+            if r.status_code >= 400:
+                raise SourceError(self.name, r.status_code, r.text[:120])
+            return r.text
+        raise SourceError(self.name, "ERR", str(last)[:120])
 
     def daily_index(self, day: date) -> pl.DataFrame:
         q = (day.month - 1) // 3 + 1

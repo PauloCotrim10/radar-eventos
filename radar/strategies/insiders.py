@@ -112,6 +112,7 @@ class InsidersModule(StrategyModule):
                 s += 10
         conf = min(0.9, 0.55 + 0.1 * min(3, ev["n_insiders"] - 1) + (0.05 if ev["ceo_cfo"] else 0))
         event_type = "insider_cluster" if ev["n_insiders"] >= 2 else "insider_buy"
+        ev["_dip"] = dip  # retorno 60d antes da entrega (vai para o meta; usado no afinamento)
         return min(100.0, s), conf, event_type
 
     def to_signals(self, events: pl.DataFrame) -> list[Signal]:
@@ -128,7 +129,9 @@ class InsidersModule(StrategyModule):
                           f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&type=4&company={t}"],
                 meta={"n_insiders": ev["n_insiders"], "total_value": round(ev["total_value"]),
                       "ceo_cfo": ev["ceo_cfo"], "insiders": ev["insiders"], "titles": ev["titles"],
-                      "avg_price": round(ev["avg_price"], 4), "dedup_key": str(ev["file_day"])},
+                      "avg_price": round(ev["avg_price"], 4),
+                      "dip_60d": None if ev.get("_dip") is None else round(ev["_dip"], 4),
+                      "dedup_key": str(ev["file_day"])},
             ))
         return out
 
