@@ -1,6 +1,7 @@
 # Handoff — retomar o Radar de Eventos noutro PC (2026-11-27)
 
-Lê isto primeiro numa sessão nova do Claude Code. Especificação completa: `radar-de-eventos-prompt-v2.md`.
+Lê isto primeiro numa sessão nova do Claude Code. **PC novo acabado de copiar? Segue `SETUP_NOVO_PC.md`**
+(instalação automática: `scripts/setup_novo_pc.ps1`). Especificação completa: `radar-de-eventos-prompt-v2.md`.
 Estado detalhado: `README.md`.
 
 ## Onde estamos
