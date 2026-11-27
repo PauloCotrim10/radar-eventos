@@ -50,8 +50,16 @@ uv --version
 
 # 3. Python 3.12 + venv (fora de pastas sincronizadas)
 Step "Python 3.12 e venv"
+# Python fora do AppData: apps empacotadas (ex.: Claude Desktop/MSIX) virtualizam AppData\Roaming e a tarefa
+# agendada nao veria o Python ("No Python at ..."). %USERPROFILE%\.uv\python e visivel para todos.
+$env:UV_PYTHON_INSTALL_DIR = Join-Path $env:USERPROFILE ".uv\python"
 uv python install 3.12
-if (-not (Test-Path $Py)) { uv venv $Venv --python 3.12 }
+$PyHome = Get-ChildItem $env:UV_PYTHON_INSTALL_DIR -Directory -Filter "cpython-3.12.*" | Sort-Object Name -Descending | Select-Object -First 1
+if ((Test-Path $Py) -and -not (Select-String -Path (Join-Path $Venv "pyvenv.cfg") -SimpleMatch ".uv\python" -Quiet)) {
+    Write-Host "Venv aponta para um Python dentro do AppData; a recriar."
+    uv venv $Venv --python (Join-Path $PyHome.FullName "python.exe") --clear
+}
+if (-not (Test-Path $Py)) { uv venv $Venv --python (Join-Path $PyHome.FullName "python.exe") }
 & $Py --version
 
 # 4. dependencias (sem instalar o projeto como pacote; corre-se com python -m radar a partir da pasta)

@@ -86,8 +86,22 @@ money_flow:                         # módulo J — Signal.strategy="money_flow"
     f13f:                           # confirmação, não gatilho (até 45 dias de atraso)
       enabled: true
       weight: 0.5
-      min_net_funds: 3              # compradores − vendedores no mesmo dia de entregas
-      # ranking de fundos por alpha histórico: precisa de histórico de 13F (a acumular / SEC) — por fazer
+      min_net_funds: 3              # compradores − vendedores (ponderados pelo ranking) no mesmo dia de entregas
+      fund_ranking:                 # peso de cada fundo pelo alpha histórico das suas compras vs SPY
+        enabled: true
+        history_start: 2021-11-01   # Quiver /live/sec13fchanges?date= tem histórico desde ~nov/2021
+        pages_per_run: 120          # backfill: páginas de 10 000 linhas por corrida (a cada 15 min; ~4 min de quota)
+        min_increase: 0.5           # compra com convicção: posição nova ou reforço ≥ 50% das ações
+        min_value: 100_000          # ... e ≥ 100 mil USD
+        benchmark: SPY
+        horizons: [60, 90]          # dias de calendário desde o 1.º fecho depois da entrega; ranking pelos 90
+        min_buys: 10                # menos compras (ou menos trimestres) → peso neutro 1
+        min_periods: 3
+        prior_buys: 20              # encolhimento: alpha × n / (n + 20)
+        alpha_scale: 0.05           # peso = 1 + alpha encolhido / 5%, limitado a [0,5; 2]
+        weight_min: 0.5
+        weight_max: 2.0
+        top_weight: 1.5             # fundos com peso ≥ 1,5 aparecem como "top funds" no sinal
     off_exchange:                   # secundário: agregado e ambíguo (FINRA Reg SHO short volume)
       enabled: true
       weight: 0.3

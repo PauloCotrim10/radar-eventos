@@ -71,7 +71,52 @@ class Radar:
             mods["money_flow"] = MoneyFlowModule(
                 self.s.get("money_flow", {}), self.meta, prices_loader=prices_loader_from_store(self.store),
                 quiver=self.quiver, finra=FinraSource(self.s.cache_dir), sec=sec, massive=self.massive)
+            from radar.strategies.fund_alpha import load_weights
+            mods["money_flow"].fund_weights = load_weights(self.store)
         return mods
+
+    # ------------------------------------------------------------------ 13F: ranking de fundos por alpha
+    def _fund_cfg(self) -> dict:
+        return self.s.get("money_flow.sub_signals.f13f.fund_ranking", {}) or {}
+
+    def f13f_backfill(self, max_pages: int | None = None) -> dict:
+        """Uma dose do histórico de 13F (Quiver, por dia de entrega) → f13f_buys."""
+        from radar.strategies.fund_alpha import backfill_step, stock_tickers_from_store
+        cfg = self._fund_cfg()
+        if not cfg.get("enabled"):
+            return {}
+        start = date.fromisoformat(str(cfg.get("history_start", "2021-11-01")))
+        try:
+            res = backfill_step(self.store, self.quiver, start, stock_tickers_from_store(self.store),
+                                max_pages=int(max_pages or cfg.get("pages_per_run", 120)),
+                                min_increase=float(cfg.get("min_increase", 0.5)),
+                                min_value=float(cfg.get("min_value", 100_000)))
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("money_flow:f13f_history", ok=False, error=str(exc))
+            log.error("f13f_backfill_failed", error=str(exc)[:300])
+            return {}
+        self.store.record_health("money_flow:f13f_history", ok=True, rows=res["buys"])
+        return res
+
+    def f13f_rank(self) -> int:
+        """Recalcula o ranking de fundos (fund_alpha) e atualiza os pesos usados pelo sinal f13f."""
+        from radar.strategies.fund_alpha import compute_ranking, load_weights
+        cfg = self._fund_cfg()
+        if not cfg.get("enabled"):
+            return 0
+        kw = {k: cfg[k] for k in ("min_buys", "min_periods", "prior_buys", "alpha_scale", "weight_min", "weight_max")
+              if k in cfg}
+        try:
+            rk = compute_ranking(self.store, benchmark=cfg.get("benchmark", "SPY"),
+                                 horizons=tuple(cfg.get("horizons", [60, 90])), **kw)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("money_flow:fund_ranking", ok=False, error=str(exc))
+            log.error("fund_ranking_failed", error=str(exc)[:300])
+            return 0
+        self.store.record_health("money_flow:fund_ranking", ok=True, rows=rk.height)
+        if "money_flow" in self.modules:
+            self.modules["money_flow"].fund_weights = load_weights(self.store)
+        return rk.height
 
     def run_money_flow(self, sub: str) -> int:
         """Corre um sub-sinal do módulo J (com saúde própria: money_flow:<sub>)."""

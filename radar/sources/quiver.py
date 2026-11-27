@@ -53,6 +53,15 @@ class QuiverSource(HttpSource):
     def sec13f_changes(self) -> pl.DataFrame:
         return self._df("/live/sec13fchanges", LIVE_TTL)
 
+    SEC13F_PAGE_SIZE = 10_000
+
+    def sec13f_changes_day(self, day, page: int = 1) -> pl.DataFrame:
+        """Alterações de 13F entregues num dia (histórico desde ~nov/2021), páginas de 10 000 linhas.
+
+        Sem cache em disco: um trimestre são centenas de páginas; o que interessa fica em `f13f_buys`.
+        """
+        return self._df("/live/sec13fchanges", 0, {"date": f"{day:%Y%m%d}", "page": page})
+
     def off_exchange(self) -> pl.DataFrame:
         return self._df("/live/offexchange", LIVE_TTL)
 

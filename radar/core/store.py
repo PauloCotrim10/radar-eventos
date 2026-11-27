@@ -101,6 +101,36 @@ CREATE TABLE IF NOT EXISTS raw_events (
     ingested_at TIMESTAMPTZ,
     PRIMARY KEY (source, dataset, event_key)
 );
+-- 13F: compras "com convicção" (posições novas ou reforços grandes), para o ranking de fundos por alpha
+CREATE TABLE IF NOT EXISTS f13f_buys (
+    fund VARCHAR,
+    ticker VARCHAR,
+    filed DATE,          -- data pública (entrega)
+    period DATE,         -- trimestre reportado
+    value DOUBLE,        -- USD comprados (variação)
+    change_pct DOUBLE,   -- variação de ações (NULL = posição nova)
+    new_position BOOLEAN,
+    PRIMARY KEY (fund, ticker, filed, period)
+);
+CREATE TABLE IF NOT EXISTS f13f_days (       -- dias do histórico já descarregados
+    day DATE PRIMARY KEY,
+    pages INTEGER,
+    rows INTEGER,
+    buys INTEGER,
+    done_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS fund_alpha (      -- ranking atual dos fundos (recalculado todos os dias)
+    fund VARCHAR PRIMARY KEY,
+    as_of DATE,
+    n_buys INTEGER,
+    n_periods INTEGER,
+    alpha_60 DOUBLE,
+    alpha_90 DOUBLE,
+    hit_90 DOUBLE,
+    shrunk_alpha DOUBLE,
+    weight DOUBLE,
+    rank INTEGER
+);
 """
 
 

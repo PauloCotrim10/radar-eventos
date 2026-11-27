@@ -30,6 +30,10 @@ def build_scheduler(radar) -> BlockingScheduler:
         ]
         for sub, trig in mf:
             sched.add_job(radar.run_money_flow, trig, args=[sub], id=f"money_flow:{sub}")
+        if radar.s.get("money_flow.sub_signals.f13f.fund_ranking.enabled"):
+            # histórico de 13F aos bocados (partilha o limite de pedidos do Quiver) + ranking diário
+            sched.add_job(radar.f13f_backfill, IntervalTrigger(minutes=minutes), id="money_flow:f13f_history")
+            sched.add_job(radar.f13f_rank, CronTrigger(hour=2, minute=30), id="money_flow:fund_ranking")
     # preços do dia: Massive grouped daily fica disponível depois do fecho (21:00 Lisboa) + atraso
     sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=23, minute=15),
                   id="prices:daily")

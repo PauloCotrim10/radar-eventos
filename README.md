@@ -14,12 +14,13 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Python 3.12 + venv (`%USERPROFILE%\.venvs\radar-eventos`, fora do OneDrive) | ✅ |
 | Chaves Quiver + Massive no `.env` | ✅ |
 | Smoke test (`scripts/smoke_test.py`) | ✅ 2026-11-26 — Massive: 5 anos diário, sem trades/quotes; Quiver: insiders, congresso, contratos, lobbying, 13F changes, off-exchange, patentes |
-| Core (Signal, DuckDB, bus, scoring, universo, scheduler) | ✅ 44 testes (incl. módulo J) |
+| Core (Signal, DuckDB, bus, scoring, universo, scheduler) | ✅ 52 testes (incl. módulo J e ranking 13F) |
 | Universo + preços | ✅ 20 025 tickers (11 261 ativos), 14,0 M barras diárias desde 2021-11-29, 3 314 com market cap |
 | Módulos B (insiders), C (contratos), I (Congresso) via Quiver | ✅ 1.ª ingestão: 929 / 5 / 850 sinais |
 | Telegram | ✅ teste + 1.º resumo enviado (@Radar_paulo_bot) |
 | Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
-| Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. **13D/13G parado até haver `SEC_USER_AGENT` no `.env`.** |
+| Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. 13D/13G ligado em 2026-11-27 (164 sinais na 1.ª corrida). |
+| Ranking de fundos 13F por alpha | ✅ código + testes (2026-11-27); histórico a descarregar em segundo plano (~10 h), 1.º ranking útil às 02:30 depois de acabar |
 
 ### Correr 24/7 (Agendador de Tarefas do Windows)
 
@@ -65,7 +66,7 @@ Unregister-ScheduledTask -TaskName RadarEventos -Confirm:$false      # remover
 | Prioridade | sub_type | Fonte | Papel |
 |---|---|---|---|
 | 1 | `sched_13d` / `sched_13g` | SEC EDGAR (grátis) | **Gatilho** quase em tempo real; alerta Telegram para 13D novo em small/mid cap. 13G pesa menos. |
-| 2 | `f13f` | Quiver (hedge funds, top shareholders); SEC como backup | **Confirmação**: compradores − vendedores ≥ 3 no mesmo dia de entregas. Ranking de fundos pelo alpha histórico: por fazer (precisa de histórico de 13F). Atraso de até 45 dias: backtest pela data de entrega. Próximo marco: 13F do Q4 2026, até meados de fev/2027. |
+| 2 | `f13f` | Quiver (hedge funds, top shareholders); SEC como backup | **Confirmação**: compradores − vendedores ≥ 3 no mesmo dia de entregas, **ponderados pelo ranking de fundos** (ver abaixo). Atraso de até 45 dias: backtest pela data de entrega. Próximo marco: 13F do Q4 2026, até meados de fev/2027. |
 | 3 | `off_exchange` | Quiver off-exchange; FINRA short volume diário | Secundário (dados agregados e ambíguos). z-score face ao próprio ticker. |
 | 4 | `volume_accumulation` | Massive (agregados) | Volume > 2× média de 20 dias com preço estável ou a subir, OBV, CMF, VWAP. **Sem block trades:** o Massive Starter não inclui trades individuais (403); exigiria upgrade pago (só com aprovação). |
 | 5 | `short_interest` | FINRA (quinzenal, grátis) | Variações fortes de SI e dias para cobrir; combinado com acumulação e insiders → candidatos a short squeeze. |
@@ -80,6 +81,21 @@ Horários (Lisboa): 13D/13G e 13F a cada 15 min; acumulação 23:40 e ETFs 23:50
 off-exchange 00:30 (ter–sáb, ficheiro FINRA do dia); short interest 01:00. Cada sub-sinal tem saúde própria
 (`money_flow:<sub_type>` em `source_health`) e falha sozinho sem parar os outros. Variações de ações de ETF > 50%
 num mês são tratadas como desdobramentos, não fluxos.
+
+#### Ranking de fundos 13F por alpha histórico (`radar/strategies/fund_alpha.py`)
+
+- **Histórico:** Quiver `/live/sec13fchanges?date=AAAAMMDD` (desde ~nov/2021, tickers já mapeados, páginas de
+  10 000 linhas; ~50 páginas nos dias de prazo dos 13F). O job `money_flow:f13f_history` descarrega 120 páginas
+  a cada 15 min (partilha o limite de 30 pedidos/min do Quiver) e guarda só as **compras com convicção**
+  (posição nova ou reforço ≥ 50%, ≥ 100 mil USD, só ações) em `f13f_buys`; `f13f_days` regista os dias feitos.
+- **Alpha:** retorno a 60 e 90 dias de calendário desde o 1.º fecho **depois** da entrega, menos o SPY. Emendas
+  contam uma vez; o 1.º trimestre de cada fundo no histórico é ignorado (o Quiver marca tudo como "novo").
+- **Ranking** (`fund_alpha`, job `money_flow:fund_ranking` às 02:30): alpha médio a 90 dias, só com horizontes
+  já terminados, encolhido para 0 (`× n/(n+20)`). Peso = 1 + alpha encolhido / 5%, entre 0,5 e 2.
+  Fundos com < 10 compras ou < 3 trimestres têm peso neutro 1.
+- **Sinal:** `net_weighted` = Σ pesos dos compradores − Σ pesos dos vendedores, com o limiar `min_net_funds`;
+  `meta.top_funds` = fundos com peso ≥ 1,5. Sem ranking, todos valem 1 (comportamento anterior).
+- `python -m radar funds [--backfill N] [--rank]` mostra o estado do histórico e o top do ranking (com a tarefa parada).
 
 ## Calendário
 
@@ -99,10 +115,11 @@ radar/
   core/        config, logging (com remoção de segredos), signal, store (DuckDB), bus, scoring,
                universe, prices, scheduler
   sources/     base (rate limit + retries + cache em disco), massive, quiver, sec_edgar, finra
-  strategies/  base (StrategyModule), insiders (B), contracts (C), congress (I), money_flow (J)
+  strategies/  base (StrategyModule), insiders (B), contracts (C), congress (I), money_flow (J),
+               fund_alpha (ranking de fundos 13F)
   alerts/      telegram (modo outbox sem token), formatting (PT, Europe/Lisbon)
   app.py       orquestração: módulos → bus → DuckDB + scoring + alertas
-  cli.py       python -m radar {ingest,top,moneyflow,rescore,test-alert,health,run}
+  cli.py       python -m radar {ingest,top,moneyflow,funds,rescore,test-alert,health,run}
 scripts/       smoke_test.py, bootstrap_data.py, telegram_setup.py, install_task.ps1,
                ticker_check.py, accumulation_ranking.py
 tests/         pytest (dados sintéticos no formato real da Quiver/Massive)
@@ -116,6 +133,7 @@ $py = "$env:USERPROFILE\.venvs\radar-eventos\Scripts\python.exe"
 & $py -m radar ingest                # corre B, C, I uma vez
 & $py -m radar top                   # ranking atual
 & $py -m radar moneyflow [subs] [--send]   # módulo J + secção Money flow (Telegram com --send)
+& $py -m radar funds --n 20                # ranking de fundos 13F por alpha (--backfill N, --rank)
 & $py scriptsccumulation_ranking.py      # ranking de acumulação/distribuição (todo o universo)
 & $py scripts	icker_check.py COHR NVDA    # sinais + money flow de uma lista de tickers
 & $py -m radar test-alert            # Telegram (ou data/logs/telegram_outbox.txt sem token)

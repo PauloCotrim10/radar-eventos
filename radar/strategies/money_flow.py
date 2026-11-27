@@ -122,27 +122,38 @@ def sched_13dg_events(paired: pl.DataFrame, cik_to_ticker: dict[str, str]) -> pl
 
 
 # =============================================================================== 2. 13F
-def f13f_events(changes: pl.DataFrame, meta: dict[str, dict], min_funds: int = 3) -> pl.DataFrame:
-    """Agrega as alterações de 13F por ticker e dia de entrega: compradores vs vendedores e valor líquido."""
+def f13f_events(changes: pl.DataFrame, meta: dict[str, dict], min_funds: int = 3,
+                fund_weights: dict[str, float] | None = None, top_weight: float = 1.5) -> pl.DataFrame:
+    """Agrega as alterações de 13F por ticker e dia de entrega: compradores vs vendedores e valor líquido.
+
+    Com `fund_weights` (ranking por alpha histórico, ver fund_alpha.py) cada fundo conta com o seu peso:
+    net_weighted = Σ pesos dos compradores − Σ pesos dos vendedores, e o limiar `min_funds` aplica-se a esse
+    valor. Sem pesos todos valem 1 (net_weighted = net_funds). `top_funds` = fundos com peso ≥ `top_weight`.
+    """
     if changes.is_empty():
         return changes
+    weights = fund_weights or {}
     df = changes.with_columns(
         ticker=pl.col("Ticker").str.to_uppercase(),
         day=pl.col("Date").str.slice(0, 10).str.to_date(strict=False),
         chg=pl.col("Change").cast(pl.Float64, strict=False),
         new_pos=(pl.col("Change_Pct").is_null() & (pl.col("Change").cast(pl.Float64, strict=False) > 0)),
+        w=pl.col("Fund").replace_strict(weights, default=1.0, return_dtype=pl.Float64),
     ).filter(pl.col("ticker").is_not_null() & pl.col("day").is_not_null())
+    sign = pl.when(pl.col("chg") > 0).then(1.0).when(pl.col("chg") < 0).then(-1.0).otherwise(0.0)
     agg = df.group_by(["ticker", "day"]).agg(
         buyers=(pl.col("chg") > 0).sum(), sellers=(pl.col("chg") < 0).sum(),
         new_positions=pl.col("new_pos").sum(), net_value=pl.col("chg").sum(),
+        net_weighted=(sign * pl.col("w")).sum(),
+        top_funds=pl.col("Fund").filter((pl.col("w") >= top_weight) & (pl.col("chg") != 0)).unique().sort(),
         period=pl.col("ReportPeriod").max(), funds=pl.col("Fund").head(5),
     ).with_columns(net_funds=pl.col("buyers") - pl.col("sellers"))
     rows = []
     for r in agg.iter_rows(named=True):
         mc = meta.get(r["ticker"], {}).get("market_cap")
-        if not mc or abs(r["net_funds"]) < min_funds:
+        if not mc or abs(r["net_weighted"]) < min_funds:
             continue
-        rows.append({**r, "net_pct_cap": r["net_value"] / mc})
+        rows.append({**r, "net_weighted": round(r["net_weighted"], 3), "net_pct_cap": r["net_value"] / mc})
     return pl.DataFrame(rows) if rows else pl.DataFrame()
 
 
@@ -201,6 +212,7 @@ class MoneyFlowModule(StrategyModule):
         self.subs: dict[str, dict] = (self.params.get("sub_signals") or {})
         self.prices_loader, self.quiver, self.finra, self.sec, self.massive = prices_loader, quiver, finra, sec, massive
         self.cik_to_ticker = {str(m.get("cik") or "").zfill(10): t for t, m in (ticker_meta or {}).items() if m.get("cik")}
+        self.fund_weights: dict[str, float] = {}  # ranking 13F por alpha (fund_alpha.py); vazio = todos valem 1
 
     def enabled(self, sub: str) -> bool:
         return bool(self.subs.get(sub, {}).get("enabled", False))
@@ -320,11 +332,13 @@ class MoneyFlowModule(StrategyModule):
     # ---------------------------------------------------------------- 2. 13F
     def _run_f13f(self) -> list[Signal]:
         cfg = self.subs.get("f13f", {})
-        ev = f13f_events(self.quiver.sec13f_changes(), self.ticker_meta, int(cfg.get("min_net_funds", 3)))
+        weights = self.fund_weights if cfg.get("fund_ranking", {}).get("enabled") else None
+        ev = f13f_events(self.quiver.sec13f_changes(), self.ticker_meta, int(cfg.get("min_net_funds", 3)), weights,
+                         float(cfg.get("fund_ranking", {}).get("top_weight", 1.5)))
         out = []
         for r in ev.iter_rows(named=True):
-            bull = r["net_funds"] > 0
-            s = 20 + 10 * min(4, abs(r["net_funds"])) + min(20, abs(r["net_pct_cap"]) * 2000) + self.cap_bonus(r["ticker"])
+            bull = r["net_weighted"] > 0
+            s = 20 + 10 * min(4, abs(r["net_weighted"])) + min(20, abs(r["net_pct_cap"]) * 2000) + self.cap_bonus(r["ticker"])
             t = to_utc(r["day"]).replace(hour=22)
             out.append(Signal(
                 ticker=r["ticker"], strategy=STRATEGY, sub_type="f13f",
@@ -333,6 +347,7 @@ class MoneyFlowModule(StrategyModule):
                 expected_horizon=60, event_time=t, public_time=t, source="quiver:13f",
                 evidence=[f"https://www.quiverquant.com/sec13f/"],
                 meta={"buyers": r["buyers"], "sellers": r["sellers"], "new_positions": r["new_positions"],
+                      "net_weighted": r["net_weighted"], "top_funds": r["top_funds"], "fund_weighted": bool(weights),
                       "net_value": round(r["net_value"]), "period": r["period"], "funds": r["funds"],
                       "dedup_key": str(r["day"])},
             ))
