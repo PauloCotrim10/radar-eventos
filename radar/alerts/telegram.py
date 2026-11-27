@@ -25,8 +25,26 @@ class TelegramNotifier:
     def live(self) -> bool:
         return bool(self.token and self.chat_id)
 
+    @staticmethod
+    def split(text: str, limit: int = MAX_LEN) -> list[str]:
+        """Divide por linhas (nunca a meio de uma linha, para não partir etiquetas HTML)."""
+        chunks, cur = [], ""
+        for line in text.split("\n"):
+            while len(line) > limit:  # linha enorme: corta-a (caso raro)
+                chunks.append(cur) if cur else None
+                cur = ""
+                chunks.append(line[:limit])
+                line = line[limit:]
+            if len(cur) + len(line) + 1 > limit:
+                chunks.append(cur)
+                cur = line
+            else:
+                cur = f"{cur}\n{line}" if cur else line
+        chunks.append(cur)
+        return [c for c in chunks if c] or [""]
+
     def send(self, text: str) -> bool:
-        chunks = [text[i:i + MAX_LEN] for i in range(0, len(text), MAX_LEN)] or [""]
+        chunks = self.split(text)
         if not self.live:
             self.outbox.parent.mkdir(parents=True, exist_ok=True)
             with self.outbox.open("a", encoding="utf-8") as f:

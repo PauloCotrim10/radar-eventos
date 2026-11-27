@@ -30,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("funds", help="ranking de fundos 13F por alpha histórico")
     p.add_argument("--backfill", type=int, default=0, metavar="PAGINAS", help="descarrega N páginas de histórico")
     p.add_argument("--rank", action="store_true", help="recalcula o ranking"); p.add_argument("--n", type=int, default=15)
+    p = sub.add_parser("report", help="resumo pre | post | weekly (mostra; --send envia para o Telegram)")
+    p.add_argument("kind", choices=["pre", "post", "weekly"]); p.add_argument("--send", action="store_true")
+    sub.add_parser("export-dashboard", help="exporta os parquets do dashboard")
     sub.add_parser("health")
     sub.add_parser("run")
     args = ap.parse_args(argv)
@@ -70,6 +73,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{r['rank']:>3}. {r['fund'][:40]:<40} n={r['n_buys']:>4} q={r['n_periods']:>2} "
                   f"a60={(r['alpha_60'] or 0) * 100:+6.1f}% a90={r['alpha_90'] * 100:+6.1f}% "
                   f"hit={r['hit_90'] * 100:4.0f}% peso={r['weight']:.2f}")
+    elif args.cmd == "report":
+        print(radar.report(args.kind, send=args.send))
+    elif args.cmd == "export-dashboard":
+        print(radar.export_dashboard())
     elif args.cmd == "rescore":
         print(f"{radar.rescore_recent(args.hours, digest=args.digest)} tickers pontuados")
     elif args.cmd == "test-alert":

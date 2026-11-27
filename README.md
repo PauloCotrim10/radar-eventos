@@ -21,6 +21,7 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
 | Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. 13D/13G ligado em 2026-11-27 (164 sinais na 1.ª corrida). |
 | Ranking de fundos 13F por alpha | ✅ código + testes (2026-11-27); histórico a descarregar em segundo plano (~10 h), 1.º ranking útil às 02:30 depois de acabar |
+| **Dia 4** (2026-11-27) | ✅ Resumos pré-abertura/pós-fecho/semanal no Telegram, desempenho ao vivo dos sinais, dashboard Streamlit (8 separadores), paper trading do short de gaps (eToro demo, à espera das chaves). 103 testes |
 | **Dia 3** (2026-11-27) | ✅ Backtest a correr (`radar/backtest/`, 80 testes no total): 356 mil sinais históricos, 218 mil trades. **Nenhuma estratégia aprovada** — ver [reports/backtest_2026-11-27.md](reports/backtest_2026-11-27.md). PEAD e f13f ainda fora |
 | **Dia 2** (2026-11-27) | ✅ B em tempo quase real (Form 4 + 8-K pela SEC, a cada 2 min), C com anúncios do DoD (30 min), G Kalshi/Polymarket (15 min). ⏳ E (PEAD) pronto mas parado até haver `FINNHUB_API_KEY`. 1.ª corrida: 9 compras de insiders, 9 sinais 8-K, 16 contratos DoD mapeados |
 
@@ -142,6 +143,24 @@ R² ≥ 0,6, duplicação ≤ 7 dias, últimos 3 dias ≥ 3× a mediana da base,
 Confirmação entre fontes (+10 de força e +0,1 de confiança por fonte extra). Autores únicos / publicações < 0,3 →
 `social_bot_activity` (neutro); cashtags em micro/small caps → `social_pump_risk` (neutro). Jobs: incrementais de
 hora a hora, diários às 06:10 (Lisboa). Ainda **não tem backtest** (a Wikipedia dá histórico desde 2015: próximo passo).
+
+### Dia 4 — resumos, dashboard e desempenho ao vivo (`radar/reports.py`, `dashboard/app.py`)
+
+| Quando (Lisboa) | O quê |
+|---|---|
+| 13:30 seg–sex | **Pré-abertura** (Telegram): melhores sinais das últimas 24h, top 10 tickers, eventos (8-K, DoD, prediction markets, social), money flow, paper trading e lista de vigilância do short de gaps |
+| 21:30 seg–sex | **Pós-fecho**: como se mexeram hoje os tickers com sinais (48h) e com alertas (24h), por estratégia, no sentido do sinal, vs SPY (fechos da Massive com 15 min de atraso); posições paper |
+| domingo 18:00 | **Semanal**: sinais da semana, **desempenho ao vivo** por estratégia (retorno anormal vs SPY a 1/5/20 sessões, com custos, mesma regra de entrada do backtest), alertas, paper, fontes com falhas |
+| a cada 15 min | Export de parquets para `<dados>\dashboard` (o dashboard nunca abre a base, que está bloqueada pelo radar) |
+
+```powershell
+& $py -m radar report pre            # pré-visualizar um resumo (pre | post | weekly); --send envia para o Telegram
+& $py -m streamlit run dashboard\app.py   # dashboard em http://localhost:8501 (pode correr com o radar ligado)
+```
+
+Dashboard (Streamlit; `uv pip install ... --extra dashboard`): visão geral, ranking (top 50), sinais (filtros e
+links de evidência), ticker (preço com marcas dos sinais), desempenho ao vivo por estratégia, paper trading (P&L
+acumulado, posições, lista), social (menções por fonte) e saúde das fontes.
 
 ### Paper trading — short de gaps após pico de volume (`radar/paper/short_fade.py`)
 

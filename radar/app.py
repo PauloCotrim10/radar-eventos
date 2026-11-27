@@ -112,6 +112,43 @@ class Radar:
             mods["money_flow"].fund_weights = load_weights(self.store)
         return mods
 
+    # ------------------------------------------------------------------ resumos e dashboard (Dia 4)
+    def report(self, kind: str, send: bool = True) -> str:
+        """kind: pre (13:30 Lisboa), post (21:30 Lisboa) ou weekly (domingo)."""
+        from radar import reports as rp
+        try:
+            if kind == "pre":
+                text = rp.pre_open(self)
+            elif kind == "post":
+                now = datetime.now(timezone.utc)
+                day = now.astimezone(ZoneInfo("America/New_York")).date()
+                s = rp.signals_frame(self.store, now - timedelta(hours=48), now)
+                al = self.store.query("SELECT DISTINCT ticker FROM alerts WHERE kind = 'signal' AND sent_at >= ?",
+                                      [now - timedelta(hours=24)])
+                tickers = sorted((set(s["ticker"].to_list()) if not s.is_empty() else set())
+                                 | set(al["ticker"].drop_nulls().to_list()))
+                text = rp.post_close(self, now, rp.intraday_closes(self, ["SPY"] + tickers, day))
+            elif kind == "weekly":
+                text = rp.weekly(self)
+            else:
+                raise ValueError(kind)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"report:{kind}", ok=False, error=str(exc))
+            log.error("report_failed", kind=kind, error=str(exc)[:300])
+            return ""
+        self.store.record_health(f"report:{kind}", ok=True, rows=1)
+        if send:
+            self.send_system(text)
+        return text
+
+    def export_dashboard(self) -> dict:
+        from radar.reports import export_dashboard
+        try:
+            return export_dashboard(self)
+        except Exception as exc:  # noqa: BLE001
+            log.error("dashboard_export_failed", error=str(exc)[:300])
+            return {}
+
     # ------------------------------------------------------------------ paper trading (Alpaca, SÓ paper)
     def paper_cfg(self) -> dict:
         return self.s.get("paper_trading.short_fade", {}) or {}
@@ -456,7 +493,7 @@ class Radar:
         for r in self.store.query("SELECT * FROM source_health").iter_rows(named=True):
             if (r["consecutive_failures"] or 0) >= 3:
                 problems.append(f"❌ {r['source']}: {r['consecutive_failures']} falhas seguidas — {r['last_error']}")
-            elif r["last_nonempty"] and not r["source"].startswith(("money_flow:", "sec:", "dod:", "social", "paper:")) and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
+            elif r["last_nonempty"] and not r["source"].startswith(("money_flow:", "sec:", "dod:", "social", "paper:", "report:")) and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
                 problems.append(f"⚠️ {r['source']}: sem dados há mais de {stale_h:.0f}h")
         if problems:
             self.send_system("<b>Saúde das fontes</b>\n" + "\n".join(problems))

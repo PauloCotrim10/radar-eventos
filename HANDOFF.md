@@ -38,7 +38,10 @@ Estado detalhado: `README.md`.
    `f13f_backfill_step` em `C:\RadarData\logs\radar.log`; 400 páginas/15 min). Depois:
    `Stop-ScheduledTask RadarEventos; python -m radar.backtest snapshot; Start-ScheduledTask RadarEventos`, e
    `python -m radar.backtest run` + `tune`. PEAD com surpresa vs estimativas continua à espera da FINNHUB_API_KEY.
-5. **Dia 4:** resumos diários, dashboard, paper trading (Alpaca) — lê `<dados>\backtest\approved.json`.
+5. ~~**Dia 4**~~ — feito em 2026-11-27 (README "Dia 4"): resumos 13:30/21:30/domingo, desempenho ao vivo
+   (`radar/reports.py`, motor do backtest), export para `<dados>\dashboard` a cada 15 min, dashboard Streamlit
+   (`dashboard/app.py`; `streamlit` no extra `dashboard`), paper trading (item 9). Próximo (spec): Dia 5 — robustez,
+   módulos D (dados alternativos), F (eventos estruturais) e H (watchlist + notas manuais).
 6. **Módulo A (social)** — feito em 2026-11-27 (README "A. Social arbitrage"): Wikipedia, HN, Mastodon, GDELT
    ligados; Bluesky/YouTube/Instagram à espera de credenciais; X/TikTok pagos (só com aprovação + teto de gastos);
    Facebook sem API. **Pendente do utilizador:** contacto (email/URL) para o User-Agent da Wikipedia

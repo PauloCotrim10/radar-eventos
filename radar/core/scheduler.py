@@ -71,6 +71,15 @@ def build_scheduler(radar) -> BlockingScheduler:
                       id="paper:reconcile_intraday")
         sched.add_job(radar.paper_reconcile, CronTrigger(day_of_week="mon-fri", hour=16, minute=15, timezone=ny),
                       id="paper:reconcile")
+    # resumos (Lisboa) e export para o dashboard
+    rep = radar.s.get("reports", {}) or {}
+    hh, mm = (int(x) for x in str(rep.get("pre_open", "13:30")).split(":"))
+    sched.add_job(radar.report, CronTrigger(day_of_week="mon-fri", hour=hh, minute=mm), args=["pre"], id="report:pre")
+    hh, mm = (int(x) for x in str(rep.get("post_close", "21:30")).split(":"))
+    sched.add_job(radar.report, CronTrigger(day_of_week="mon-fri", hour=hh, minute=mm), args=["post"], id="report:post")
+    sched.add_job(radar.report, CronTrigger(day_of_week="sun", hour=18, minute=0), args=["weekly"], id="report:weekly")
+    sched.add_job(radar.export_dashboard, IntervalTrigger(minutes=15), id="dashboard:export",
+                  next_run_time=datetime.now(sched.timezone) + timedelta(minutes=1))
     # preços do dia: Massive grouped daily fica disponível depois do fecho (21:00 Lisboa) + atraso
     sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=23, minute=15),
                   id="prices:daily")
