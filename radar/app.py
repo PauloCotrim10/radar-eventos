@@ -119,6 +119,7 @@ class Radar:
                 quiver=self.quiver, finra=FinraSource(self.s.cache_dir), sec=self.sec, massive=self.massive)
             from radar.strategies.fund_alpha import load_weights
             mods["money_flow"].fund_weights = load_weights(self.store)
+            mods["money_flow"].store = self.store
         return mods
 
     def run_altdata(self) -> dict:

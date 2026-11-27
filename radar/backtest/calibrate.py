@@ -59,10 +59,31 @@ def write_yaml(rows: list[dict], path: Path) -> None:
     path.write_text(head + yaml.safe_dump(body, sort_keys=True, allow_unicode=True), encoding="utf-8")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     from radar.core.config import ROOT, settings
+    ap = argparse.ArgumentParser(prog="radar.backtest.calibrate")
+    ap.add_argument("--draws", type=int, default=0,
+                    help="recalcula a base aleatória com a média de N sorteios (mais estável); 0 = usa paired_trades")
+    args = ap.parse_args(argv)
     s = settings()
-    paired = pl.read_parquet(s.data_dir / "backtest" / "paired_trades.parquet")
+    root = s.data_dir / "backtest"
+    if args.draws:
+        from radar.backtest import data, engine, tuning
+        from radar.backtest.run import group_key
+        meta = data.meta_from_tickers(data.load_tickers(root / "snapshot"))
+        hist = root / "history"
+        splits = pl.read_parquet(hist / "massive_splits.parquet") if (hist / "massive_splits.parquet").exists() else None
+        px = engine.prepare_prices(data.load_prices(root / "snapshot"), splits)
+        sigs = pl.read_parquet(root / "signals.parquet")
+        ev = engine.event_returns(sigs.with_columns(group_key()), px, {t: m.get("cap_bucket") for t, m in meta.items()},
+                                  horizons=(20,))
+        stocks = {t for t, m in meta.items() if m.get("type") in ("CS", "ADRC")}
+        paired = tuning.paired_trades(ev, px, stocks, horizons=(20,), n_draws=args.draws)
+        paired.select("sid", "strat", "direction", "entry_date", "diff_20").write_parquet(root / f"paired_draws{args.draws}.parquet")
+    else:
+        paired = pl.read_parquet(root / "paired_trades.parquet")
     rows = calibrate(paired)
     write_yaml(rows, ROOT / "calibration.yaml")
     for r in rows:

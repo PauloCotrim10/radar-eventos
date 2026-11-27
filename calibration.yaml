@@ -3,94 +3,94 @@
 # 1 se n < 100. Medida: retorno a 20 sessões vs ação ao acaso da mesma liquidez (backtest 2022–2026).
 evidence:
   congress:bear:
-    edge_20: 0.00161
-    n: 15375
-    t: 1.27
-    test: 0.00155
-    train: 0.00166
+    edge_20: -0.00134
+    n: 15682
+    t: -1.54
+    test: -0.00072
+    train: -0.00185
   congress:bull:
-    edge_20: 0.00089
-    n: 15203
-    t: 0.7
-    test: 0.00043
-    train: 0.0013
+    edge_20: 0.00078
+    n: 15207
+    t: 0.87
+    test: -0.00074
+    train: 0.00214
   contracts:bull:
-    edge_20: 0.01343
+    edge_20: -0.00347
     n: 57
-    t: 0.76
-    test: -0.01774
-    train: 0.04354
+    t: -0.23
+    test: -0.02092
+    train: 0.01338
   earnings_pead:bear:
-    edge_20: 0.00187
-    n: 7359
-    t: 0.86
-    test: 0.0015
-    train: 0.00215
+    edge_20: -0.00154
+    n: 7807
+    t: -1.04
+    test: -0.00369
+    train: 0.00013
   earnings_pead:bull:
-    edge_20: 0.00697
-    n: 8881
-    t: 3.26
-    test: 0.00385
-    train: 0.00931
+    edge_20: 0.00601
+    n: 8887
+    t: 3.88
+    test: 0.00326
+    train: 0.00808
   insiders:bull:
-    edge_20: 0.00127
-    n: 16756
-    t: 0.74
-    test: 0.00174
-    train: 0.00101
+    edge_20: 0.00027
+    n: 16765
+    t: 0.22
+    test: 0.00207
+    train: -0.00075
   money_flow:f13f_consensus:bull:
-    edge_20: 0.00371
-    n: 57172
-    t: 3.99
-    test: 0.00338
-    train: 0.00395
+    edge_20: 0.00426
+    n: 57179
+    t: 6.03
+    test: 0.00438
+    train: 0.00416
   money_flow:f13f_top:bull:
     edge_20: 0.00179
-    n: 81446
-    t: 2.6
-    test: -0.00099
-    train: 0.00379
+    n: 81458
+    t: 3.39
+    test: -0.00164
+    train: 0.00428
   money_flow:sched_13dg:bull:
-    edge_20: 0.00042
-    n: 73481
-    t: 0.49
-    test: 0.00118
-    train: -0.0001
+    edge_20: 0.00068
+    n: 73507
+    t: 1.02
+    test: 0.00059
+    train: 0.00075
   money_flow:volume_accumulation:bear:
-    edge_20: -0.00078
-    n: 27502
-    t: -0.64
-    test: -0.00051
-    train: -0.00094
+    edge_20: -0.00067
+    n: 29699
+    t: -0.72
+    test: -0.00165
+    train: -0.0001
   money_flow:volume_accumulation:bull:
-    edge_20: -0.00479
-    n: 36855
-    t: -3.31
-    test: -0.0051
-    train: -0.00459
+    edge_20: -0.00466
+    n: 36867
+    t: -3.74
+    test: -0.00484
+    train: -0.00454
   sec_8k:bear:
-    edge_20: 0.00452
-    n: 2524
-    t: 1.07
-    test: 0.0036
-    train: 0.00526
+    edge_20: -0.00032
+    n: 2682
+    t: -0.11
+    test: 0.00052
+    train: -0.001
   sec_8k:bull:
-    edge_20: 0.00104
-    n: 14953
-    t: 0.58
-    test: -0.0027
-    train: 0.00419
+    edge_20: 0.00107
+    n: 14956
+    t: 0.77
+    test: -0.00202
+    train: 0.00367
 signal_weights:
-  congress:bear: 1.13
-  congress:bull: 1.07
+  congress:bear: 0.85
+  congress:bull: 1.04
   contracts:bull: 1.0
-  earnings_pead:bear: 1.09
-  earnings_pead:bull: 1.33
-  insiders:bull: 1.07
-  money_flow:f13f_consensus:bull: 1.4
-  money_flow:f13f_top:bull: 1.13
-  money_flow:sched_13dg:bull: 1.02
-  money_flow:volume_accumulation:bear: 0.94
-  money_flow:volume_accumulation:bull: 0.67
-  sec_8k:bear: 1.11
-  sec_8k:bull: 1.03
+  earnings_pead:bear: 0.95
+  earnings_pead:bull: 1.39
+  insiders:bull: 1.01
+  money_flow:f13f_consensus:bull: 1.5
+  money_flow:f13f_top:bull: 1.17
+  money_flow:sched_13dg:bull: 1.1
+  money_flow:volume_accumulation:bear: 0.93
+  money_flow:volume_accumulation:bull: 0.63
+  sec_8k:bear: 0.99
+  sec_8k:bull: 1.04

@@ -135,12 +135,19 @@ def evaluate_rule(ev: pl.DataFrame, rule: dict) -> dict:
 
 
 def paired_trades(ev: pl.DataFrame, px: pl.DataFrame, allowed: set[str], seed: int = 7,
-                  horizons: tuple[int, ...] = HORIZONS_SEARCH) -> pl.DataFrame:
-    """Junta a cada trade o retorno de um aleatório da mesma liquidez, no mesmo dia e direção (diff_h, por h)."""
+                  horizons: tuple[int, ...] = HORIZONS_SEARCH, n_draws: int = 1) -> pl.DataFrame:
+    """Junta a cada trade o retorno de um aleatório da mesma liquidez, no mesmo dia e direção (diff_h, por h).
+
+    n_draws > 1: média de vários sorteios (sementes seed, seed+1, ...) — reduz o ruído da base de comparação.
+    """
     hs = tuple(h for h in horizons if f"abn_spy_{h}" in ev.columns)
     base = ev.select("sid", "entry_date", "direction", "public_time", "liq", "ticker", "strategy")
-    rnd = engine.event_returns(engine.random_like(base, px, seed=seed, allowed=allowed, match="liq"), px, horizons=hs)
-    r = rnd.select("sid", *[pl.col(f"abn_spy_{h}").alias(f"_r_{h}") for h in hs]).unique("sid")
+    draws = []
+    for k in range(max(1, n_draws)):
+        rnd = engine.event_returns(engine.random_like(base, px, seed=seed + k, allowed=allowed, match="liq"), px,
+                                   horizons=hs)
+        draws.append(rnd.select("sid", *[pl.col(f"abn_spy_{h}").alias(f"_r_{h}") for h in hs]).unique("sid"))
+    r = pl.concat(draws).group_by("sid").agg([pl.col(f"_r_{h}").mean() for h in hs])
     out = ev.join(r, on="sid", how="left")
     return out.with_columns([(pl.col(f"abn_spy_{h}") - pl.col(f"_r_{h}")).alias(f"diff_{h}") for h in hs]).drop(
         [f"_r_{h}" for h in hs])

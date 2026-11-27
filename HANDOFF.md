@@ -41,14 +41,21 @@ Estado detalhado: `README.md`.
    (`radar/reports.py`, motor do backtest), export para `<dados>\dashboard` a cada 15 min, dashboard Streamlit
    (`dashboard/app.py`; `streamlit` no extra `dashboard`), paper trading (item 9).
 6b. ~~**Dia 5**~~ — feito em 2026-11-27 (README "Dia 5"): maintenance.py (heartbeat, backup 03:30, cache, avisos de
-   jobs, logs rotativos), módulos D/F/H. **Pendente do utilizador:** autorizar a instalação do vigilante externo
-   (`scripts\install_watchdog.ps1`, tarefa RadarEventosWatchdog). Próximo (spec): Dias 6–10 — social com dados
-   reais e afinar pesos; X/TikTok só com aprovação e teto de gastos.
+   jobs, logs rotativos), módulos D/F/H. Vigilante externo instalado (tarefa RadarEventosWatchdog, 15 min).
+6c. ~~**Dias 6–7**~~ — feito em 2026-11-27:
+   - Backtest social com a Wikipedia (`python -m radar.backtest.social_bt`, `reports/social_wiki_2026-11-27.md`):
+     2 382/3 314 empresas mapeadas, 1 827 eventos; treino +2,41% a 20d vs aleatório (t 2,4), teste +0,81% (t 0,9)
+     → não confirma; peso social fica 0,3 sem multiplicador. Contacto da Wikimedia em `.env` (WIKIMEDIA_CONTACT).
+   - Calibração (`python -m radar.backtest.calibrate --draws 5` → `calibration.yaml`): consenso 13F ×1,5 (t 6,0),
+     PEAD subida ×1,39 (t 3,9), 13F top ×1,17, acumulação bull ×0,63 (t −3,7); com 1 só sorteio os efeitos < t 2
+     trocavam de sinal (ruído) — usar sempre --draws.
+   - Sinais 13F validados ao vivo: sub-sinal money_flow `f13f_conviction` (f13f_consensus + f13f_top, mesma lógica
+     do backtest); backfill de 13F lê também os dias recentes ainda abertos.
+   Próximo (spec): Dias 8–10 — afinar com dados reais à medida que chegam; X/TikTok só com aprovação + teto de gastos;
+   PEAD com surpresas vs estimativas quando houver FINNHUB_API_KEY; paper trading quando houver chaves Demo do eToro.
 6. **Módulo A (social)** — feito em 2026-11-27 (README "A. Social arbitrage"): Wikipedia, HN, Mastodon, GDELT
    ligados; Bluesky/YouTube/Instagram à espera de credenciais; X/TikTok pagos (só com aprovação + teto de gastos);
-   Facebook sem API. **Pendente do utilizador:** contacto (email/URL) para o User-Agent da Wikipedia
-   (`sources.social.wikipedia.contact`; sem ele a Wikimedia responde 429). Falta backtest do detetor (histórico da
-   Wikipedia desde 2015).
+   Facebook sem API. Contacto da Wikimedia resolvido (WIKIMEDIA_CONTACT no .env); backtest feito (item 6c).
 7. **Subidas explosivas** (`python -m radar.backtest.explosive`, `reports/explosive_2026-11-27.md`): 0,1% dos dias;
    ~58% têm 8-K antes da abertura (2.02 resultados, 7.01, 8.01, 1.01); insiders/Congresso/13D antes NÃO antecipam
    (lift ≈ 1). Comprar na abertura com gap perde (−1,5% a −5% por trade); "8-K + gap" passa no treino e falha no

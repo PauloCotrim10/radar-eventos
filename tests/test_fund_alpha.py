@@ -186,7 +186,7 @@ def test_backfill_step_pages_budget_and_resume(store):
     assert store.one("SELECT count(*) FROM f13f_buys")[0] == 4
     assert store.one("SELECT count(*) FROM f13f_days")[0] == 4  # d1..today-2 (dias sem entregas também ficam feitos)
     r3 = backfill_step(store, q, d1, tickers, max_pages=100, today=d1 + timedelta(days=5))
-    assert r3["days"] == 0 and r3["pages"] == 0
+    assert r3["days"] == 0 and r3["pages"] == 3  # nada por fazer: só relê os 3 dias recentes (ainda abertos)
 
 
 def test_compute_ranking_end_to_end(store):

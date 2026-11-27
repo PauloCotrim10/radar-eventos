@@ -37,6 +37,7 @@ def build_scheduler(radar) -> BlockingScheduler:
         mf = [  # (sub-sinal, trigger) — horas de Lisboa
             ("sched_13d_13g", IntervalTrigger(minutes=minutes)),
             ("f13f", IntervalTrigger(minutes=minutes)),
+            ("f13f_conviction", IntervalTrigger(minutes=minutes)),
             ("volume_accumulation", CronTrigger(day_of_week="mon-fri", hour=23, minute=40)),  # depois dos preços
             ("etf_flows", CronTrigger(day_of_week="mon-fri", hour=23, minute=50)),
             ("off_exchange", CronTrigger(day_of_week="tue-sat", hour=0, minute=30)),  # ficheiro FINRA ~23:00

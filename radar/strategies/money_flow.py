@@ -233,7 +233,21 @@ class MoneyFlowModule(StrategyModule):
     def to_signals(self, events: pl.DataFrame) -> list[Signal]:
         return []
 
-    SUBS = ("sched_13d_13g", "f13f", "off_exchange", "volume_accumulation", "short_interest", "etf_flows")
+    SUBS = ("sched_13d_13g", "f13f", "f13f_conviction", "off_exchange", "volume_accumulation", "short_interest",
+            "etf_flows")
+    store = None  # definido pela app (f13f_conviction lê f13f_buys)
+
+    # ---------------------------------------------------------------- 2b. 13F validado no backtest
+    def _run_f13f_conviction(self) -> list[Signal]:
+        """Consenso de fundos (≥ 3) e compras dos fundos mais bem classificados — os sinais de 13F que o backtest
+        mostrou baterem ações ao acaso da mesma liquidez (reports/tuning_*.md)."""
+        from radar.strategies.fund_alpha import live_conviction_signals
+        if self.store is None:
+            raise RuntimeError("f13f_conviction precisa da base (store)")
+        cfg = self.subs.get("f13f_conviction", {})
+        return live_conviction_signals(self.store, self.fund_weights, lookback_days=int(cfg.get("lookback_days", 7)),
+                                       top_weight=float(cfg.get("top_weight", 1.5)),
+                                       min_consensus=int(cfg.get("min_consensus", 3)))
 
     def run(self) -> list[Signal]:
         """Corre todos os sub-sinais ativos; uma falha num não impede os outros."""

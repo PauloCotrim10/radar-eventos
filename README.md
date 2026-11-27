@@ -21,6 +21,7 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
 | Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. 13D/13G ligado em 2026-11-27 (164 sinais na 1.ª corrida). |
 | Ranking de fundos 13F por alpha | ✅ código + testes (2026-11-27); histórico a descarregar em segundo plano (~10 h), 1.º ranking útil às 02:30 depois de acabar |
+| **Dias 6–7** (2026-11-27) | ✅ Backtest social com a Wikipedia (não confirma no teste), calibração dos pesos por estratégia:direção (5 sorteios), sinais 13F validados ao vivo. 122 testes |
 | **Dia 5** (2026-11-27) | ✅ Robustez (heartbeat, backup diário, logs rotativos, limpeza de cache, avisos de jobs; vigilante externo opcional) e módulos D (App Store, patentes), F (recompras, spin-offs) e H (notas manuais, watchlist). 113 testes |
 | **Dia 4** (2026-11-27) | ✅ Resumos pré-abertura/pós-fecho/semanal no Telegram, desempenho ao vivo dos sinais, dashboard Streamlit (8 separadores), paper trading do short de gaps (eToro demo, à espera das chaves). 103 testes |
 | **Dia 3** (2026-11-27) | ✅ Backtest a correr (`radar/backtest/`, 80 testes no total): 356 mil sinais históricos, 218 mil trades. **Nenhuma estratégia aprovada** — ver [reports/backtest_2026-11-27.md](reports/backtest_2026-11-27.md). PEAD e f13f ainda fora |
@@ -147,6 +148,21 @@ R² ≥ 0,6, duplicação ≤ 7 dias, últimos 3 dias ≥ 3× a mediana da base,
 Confirmação entre fontes (+10 de força e +0,1 de confiança por fonte extra). Autores únicos / publicações < 0,3 →
 `social_bot_activity` (neutro); cashtags em micro/small caps → `social_pump_risk` (neutro). Jobs: incrementais de
 hora a hora, diários às 06:10 (Lisboa). Ainda **não tem backtest** (a Wikipedia dá histórico desde 2015: próximo passo).
+
+### Dias 6–7 — social com dados reais e calibração dos pesos
+
+- **Backtest social** (`python -m radar.backtest.social_bt`, [reports/social_wiki_2026-11-27.md](reports/social_wiki_2026-11-27.md)):
+  dicionário automático empresa → artigo da Wikipedia (2 382 de 3 314 empresas + 25 marcas), visualizações diárias
+  desde 2015, o mesmo detetor exponencial do radar (verificado por teste), 1 827 eventos. Treino 2022–2024: +2,41% a 20
+  sessões vs ação ao acaso (t 2,4); teste 2025–26: +0,81% (t 0,9) → **não confirma**; o módulo social fica com peso
+  0,3 e é medido ao vivo. Precisa de `WIKIMEDIA_CONTACT` no `.env` (política da Wikimedia).
+- **Calibração dos pesos** (`python -m radar.backtest.calibrate --draws 5` → `calibration.yaml`, lido pelo score):
+  multiplicador por estratégia:direção = 1 + 0,1 × t (±5; metade se treino/teste discordam; 1 se n < 100), com a
+  base aleatória = média de 5 sorteios (com 1 só sorteio efeitos abaixo de t ≈ 2 trocavam de sinal). Destaques:
+  consenso de fundos 13F ×1,5 (t 6,0), PEAD de subida ×1,39 (t 3,9), fundos 13F top ×1,17, acumulação bull ×0,63.
+- **13F validado ao vivo**: sub-sinal `money_flow:f13f_conviction` gera `f13f_consensus` (3.º fundo com convicção no
+  mesmo ticker/trimestre) e `f13f_top` (fundo com peso ≥ 1,5), com a mesma lógica do backtest; o histórico de 13F
+  lê também os dias recentes ainda abertos (sinais a minutos da Quiver).
 
 ### Dia 5 — robustez e módulos D, F, H
 

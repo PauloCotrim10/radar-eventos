@@ -157,6 +157,12 @@ money_flow:                         # módulo J — Signal.strategy="money_flow"
         weight_min: 0.5
         weight_max: 2.0
         top_weight: 1.5             # fundos com peso ≥ 1,5 aparecem como "top funds" no sinal
+    f13f_conviction:                # os sinais de 13F validados no backtest (consenso t 4,0; top fundos t 2,6 vs acaso)
+      enabled: true
+      weight: 1.0
+      lookback_days: 7              # entregas dos últimos N dias (f13f_buys, atualizado a cada 15 min)
+      top_weight: 1.5               # f13f_top: fundo com peso ≥ 1,5 no ranking por alpha
+      min_consensus: 3              # f13f_consensus: 3.º fundo com convicção no mesmo ticker e trimestre
     off_exchange:                   # secundário: agregado e ambíguo (FINRA Reg SHO short volume)
       enabled: true
       weight: 0.3

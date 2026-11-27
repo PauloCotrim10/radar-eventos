@@ -170,9 +170,9 @@ def backfill_step(store, quiver, start: date, stock_tickers: set[str], max_pages
     todo = [d for d in todo if d not in done]
     pages_used, days_done, buys_total = 0, 0, 0
     size = getattr(quiver, "SEC13F_PAGE_SIZE", 10_000)
-    for day in todo:
-        if pages_used >= max_pages:
-            break
+
+    def fetch_day(day: date) -> tuple[int, int, pl.DataFrame]:
+        nonlocal pages_used
         frames, page, rows = [], 0, 0
         while True:
             page += 1
@@ -187,6 +187,12 @@ def backfill_step(store, quiver, start: date, stock_tickers: set[str], max_pages
         buys = conviction_buys(raw, stock_tickers, min_increase, min_value)
         if not buys.is_empty():
             store.upsert_df("f13f_buys", buys)
+        return page, rows, buys
+
+    for day in todo:
+        if pages_used >= max_pages:
+            break
+        page, rows, buys = fetch_day(day)
         store.upsert_df("f13f_days", pl.DataFrame([{
             "day": day, "pages": page, "rows": rows, "buys": buys.height, "done_at": datetime.now(timezone.utc)}],
             schema={"day": pl.Date, "pages": pl.Int32, "rows": pl.Int32, "buys": pl.Int32,
@@ -194,9 +200,63 @@ def backfill_step(store, quiver, start: date, stock_tickers: set[str], max_pages
         days_done += 1
         buys_total += buys.height
     remaining = len(todo) - days_done
+    recent = 0
+    if remaining == 0 and pages_used < max_pages:
+        # histórico em dia: lê também os últimos dias (ainda abertos) sem os dar por feitos — os sinais ao vivo
+        # ficam a minutos da Quiver em vez de esperar `settle_days`; a escrita é idempotente
+        for i in range(settle_days, -1, -1):
+            _, _, buys = fetch_day(today - timedelta(days=i))
+            recent += buys.height
     log.info("f13f_backfill_step", days=days_done, pages=pages_used, buys=buys_total, remaining_days=remaining,
-             last=str(todo[days_done - 1]) if days_done else None)
-    return {"days": days_done, "pages": pages_used, "buys": buys_total, "remaining_days": remaining}
+             recent_buys=recent, last=str(todo[days_done - 1]) if days_done else None)
+    return {"days": days_done, "pages": pages_used, "buys": buys_total + recent, "remaining_days": remaining}
+
+
+# =============================================================================== sinais ao vivo (validados no backtest)
+def live_conviction_signals(store, weights: dict[str, float], today: date | None = None, lookback_days: int = 7,
+                            top_weight: float = 1.5, min_consensus: int = 3) -> list:
+    """Os mesmos sinais que o backtest validou (radar/backtest/signals.f13f_signals), sobre f13f_buys:
+    - f13f_top: compra com convicção de um fundo com peso ≥ top_weight no ranking atual;
+    - f13f_consensus: o N-ésimo fundo com convicção no mesmo ticker e trimestre (sinal na data dessa entrega).
+    Ignora o 1.º trimestre de cada fundo no histórico. public_time = data da entrega (só data → sessão seguinte).
+    """
+    from radar.core.signal import Direction, Signal
+    today = today or date.today()
+    since = today - timedelta(days=lookback_days)
+    b = store.query("""
+        WITH first AS (SELECT fund, min(period) AS p0 FROM f13f_buys GROUP BY fund),
+             keys AS (SELECT DISTINCT ticker, period FROM f13f_buys WHERE filed >= ?),
+             dedup AS (SELECT b.fund, b.ticker, b.period, min(b.filed) AS filed,
+                              any_value(b.new_position) AS new_position, max(b.value) AS value
+                       FROM f13f_buys b JOIN keys k ON b.ticker = k.ticker AND b.period = k.period
+                       GROUP BY b.fund, b.ticker, b.period)
+        SELECT d.* FROM dedup d JOIN first f ON d.fund = f.fund WHERE d.period > f.p0""", [since])
+    out = []
+    if b.is_empty():
+        return out
+    def ts(d):
+        return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+    recent = b.filter(pl.col("filed") >= since)
+    for r in recent.iter_rows(named=True):
+        w = weights.get(r["fund"])
+        if w is not None and w >= top_weight:
+            out.append(Signal(
+                ticker=r["ticker"], strategy="money_flow", sub_type="f13f_top", event_type="top_fund_buy",
+                direction=Direction.BULL, strength=float(min(80, max(40, 40 + (w - top_weight) / 0.5 * 20))),
+                confidence=0.35, expected_horizon=60, event_time=ts(r["filed"]), public_time=ts(r["filed"]),
+                source="quiver:13f", evidence=["https://www.quiverquant.com/sec13f/"],
+                meta={"fund": r["fund"], "weight": round(w, 3), "new_position": r["new_position"],
+                      "value": round(r["value"] or 0), "period": str(r["period"]), "dedup_key": f"{r['fund']}:{r['period']}"}))
+    cons = (b.sort("filed").with_columns(k=pl.col("fund").cum_count().over("ticker", "period"))
+            .filter((pl.col("k") == min_consensus) & (pl.col("filed") >= since)))
+    for r in cons.iter_rows(named=True):
+        funds = b.filter((pl.col("ticker") == r["ticker"]) & (pl.col("period") == r["period"]))["fund"].to_list()[:6]
+        out.append(Signal(
+            ticker=r["ticker"], strategy="money_flow", sub_type="f13f_consensus", event_type="funds_consensus_buy",
+            direction=Direction.BULL, strength=55.0, confidence=0.3, expected_horizon=60, event_time=ts(r["filed"]),
+            public_time=ts(r["filed"]), source="quiver:13f", evidence=["https://www.quiverquant.com/sec13f/"],
+            meta={"n_funds": min_consensus, "funds": funds, "period": str(r["period"]), "dedup_key": str(r["period"])}))
+    return out
 
 
 def stock_tickers_from_store(store) -> set[str]:
