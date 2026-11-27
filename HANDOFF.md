@@ -40,8 +40,11 @@ Estado detalhado: `README.md`.
    `python -m radar.backtest run` + `tune`. PEAD com surpresa vs estimativas continua à espera da FINNHUB_API_KEY.
 5. ~~**Dia 4**~~ — feito em 2026-11-27 (README "Dia 4"): resumos 13:30/21:30/domingo, desempenho ao vivo
    (`radar/reports.py`, motor do backtest), export para `<dados>\dashboard` a cada 15 min, dashboard Streamlit
-   (`dashboard/app.py`; `streamlit` no extra `dashboard`), paper trading (item 9). Próximo (spec): Dia 5 — robustez,
-   módulos D (dados alternativos), F (eventos estruturais) e H (watchlist + notas manuais).
+   (`dashboard/app.py`; `streamlit` no extra `dashboard`), paper trading (item 9).
+6b. ~~**Dia 5**~~ — feito em 2026-11-27 (README "Dia 5"): maintenance.py (heartbeat, backup 03:30, cache, avisos de
+   jobs, logs rotativos), módulos D/F/H. **Pendente do utilizador:** autorizar a instalação do vigilante externo
+   (`scripts\install_watchdog.ps1`, tarefa RadarEventosWatchdog). Próximo (spec): Dias 6–10 — social com dados
+   reais e afinar pesos; X/TikTok só com aprovação e teto de gastos.
 6. **Módulo A (social)** — feito em 2026-11-27 (README "A. Social arbitrage"): Wikipedia, HN, Mastodon, GDELT
    ligados; Bluesky/YouTube/Instagram à espera de credenciais; X/TikTok pagos (só com aprovação + teto de gastos);
    Facebook sem API. **Pendente do utilizador:** contacto (email/URL) para o User-Agent da Wikipedia

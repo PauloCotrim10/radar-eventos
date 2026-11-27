@@ -1,0 +1,10 @@
+# Módulo H — notas manuais (o radar relê este ficheiro a cada 15 min).
+#
+# ⚠️ SÓ informação pública ou observação geral de mercado. NUNCA informação confidencial do teu empregador ou de
+#    clientes (isso seria informação privilegiada).
+#
+# Formato (uma linha por nota):
+#   - {ticker: CGNX, direction: bull, strength: 60, date: 2026-11-27, horizon: 20, text: "procura forte em feiras do setor"}
+# direction: bull | bear | neutral · strength: 0–100 · horizon: dias até a nota expirar (por defeito 20)
+
+notes: []

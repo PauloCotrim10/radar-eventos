@@ -62,6 +62,10 @@ class QuiverSource(HttpSource):
         """
         return self._df("/live/sec13fchanges", 0, {"date": f"{day:%Y%m%d}", "page": page})
 
+    def patents(self) -> pl.DataFrame:
+        """Patentes recentes (~1 mês): Date, Ticker, PatentNumber, Title, IPC, Claims, Abstract."""
+        return self._df("/live/allpatents", HIST_TTL / 2)
+
     def off_exchange(self) -> pl.DataFrame:
         return self._df("/live/offexchange", LIVE_TTL)
 

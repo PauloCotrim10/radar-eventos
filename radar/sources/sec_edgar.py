@@ -228,6 +228,26 @@ class SecEdgarSource(HttpSource):
             return []
         return parse_form4(self._text(f"{base}/{xmls[0]}"), filed_utc)
 
+    def full_text(self, query: str, forms: str, start: date, end: date, max_pages: int = 5) -> list[dict]:
+        """Pesquisa de texto completo do EDGAR (efts.sec.gov). Uma linha por documento encontrado:
+        adsh, form, file_date (só data), display_names, ciks, items, file_type."""
+        import json as _json
+        out, frm = [], 0
+        for _ in range(max_pages):
+            txt = self._text("https://efts.sec.gov/LATEST/search-index",
+                             {"q": query, "forms": forms, "dateRange": "custom", "startdt": start.isoformat(),
+                              "enddt": end.isoformat(), "from": frm})
+            hits = (_json.loads(txt).get("hits") or {}).get("hits") or []
+            for h in hits:
+                src = h.get("_source") or {}
+                out.append({"adsh": src.get("adsh"), "form": src.get("form"), "file_date": src.get("file_date"),
+                            "display_names": src.get("display_names") or [], "ciks": src.get("ciks") or [],
+                            "items": src.get("items") or [], "file_type": src.get("file_type"), "doc": h.get("_id")})
+            if len(hits) < 100:
+                break
+            frm += 100
+        return out
+
     def current_13dg(self, count: int = 100) -> pl.DataFrame:
         frames = []
         for form in ("SCHEDULE 13D", "SCHEDULE 13G"):

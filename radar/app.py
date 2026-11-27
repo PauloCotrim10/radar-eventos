@@ -77,6 +77,15 @@ class Radar:
             poly = PolymarketSource(cache_dir=self.s.cache_dir) if self.s.get("sources.polymarket.enabled") else None
             mods["prediction"] = PredictionModule(cfg["prediction"], self.meta, kalshi=kalshi, polymarket=poly,
                                                   ret_lookup=lambda t: last_return(self.store, t))
+        if cfg.get("watchlist", {}).get("enabled"):
+            from radar.strategies.watchlist import NotesModule
+            mods["watchlist"] = NotesModule(cfg["watchlist"], self.meta)
+        if cfg.get("structural", {}).get("enabled") and self.sec is not None:
+            from radar.strategies.structural import StructuralModule
+            mods["structural"] = StructuralModule(self.sec, cfg["structural"], self.meta)
+        if cfg.get("altdata", {}).get("enabled"):
+            from radar.strategies.altdata import AltDataModule
+            mods["altdata"] = AltDataModule(self.store, cfg["altdata"], self.meta, quiver=self.quiver)
         if cfg.get("social", {}).get("enabled"):
             from radar.strategies.social import SocialModule
             mods["social"] = SocialModule(self.store, cfg["social"], self.meta)
@@ -111,6 +120,17 @@ class Radar:
             from radar.strategies.fund_alpha import load_weights
             mods["money_flow"].fund_weights = load_weights(self.store)
         return mods
+
+    def run_altdata(self) -> dict:
+        """Módulo D: grava o ranking da App Store e as patentes do dia e corre a deteção."""
+        mod = self.modules.get("altdata")
+        if mod is None:
+            return {}
+        res = mod.collect()
+        self.store.record_health("altdata:collect", ok=bool(res), rows=sum(res.values()) if res else 0,
+                                 error=None if res else "nada recolhido")
+        res["signals"] = self.run_module("altdata")
+        return res
 
     # ------------------------------------------------------------------ resumos e dashboard (Dia 4)
     def report(self, kind: str, send: bool = True) -> str:
@@ -493,7 +513,8 @@ class Radar:
         for r in self.store.query("SELECT * FROM source_health").iter_rows(named=True):
             if (r["consecutive_failures"] or 0) >= 3:
                 problems.append(f"❌ {r['source']}: {r['consecutive_failures']} falhas seguidas — {r['last_error']}")
-            elif r["last_nonempty"] and not r["source"].startswith(("money_flow:", "sec:", "dod:", "social", "paper:", "report:")) and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
+            elif r["last_nonempty"] and not r["source"].startswith(("money_flow:", "sec:", "dod:", "social", "paper:", "report:", "job:",
+                                                                         "structural", "altdata", "watchlist")) and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
                 problems.append(f"⚠️ {r['source']}: sem dados há mais de {stale_h:.0f}h")
         if problems:
             self.send_system("<b>Saúde das fontes</b>\n" + "\n".join(problems))

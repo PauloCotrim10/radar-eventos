@@ -1,0 +1,62 @@
+# Módulo D — editora da app na App Store (artistName, regex sem distinção de maiúsculas) → ticker cotado nos EUA.
+# Editoras privadas ou sem ação nos EUA não entram (ex.: TikTok/ByteDance, OpenAI, Shein).
+publishers:
+  '^duolingo': DUOL
+  'robinhood': HOOD
+  '^temu|pdd': PDD
+  '^uber technologies': UBER
+  '^doordash': DASH
+  '^airbnb': ABNB
+  '^spotify': SPOT
+  '^netflix': NFLX
+  '^roblox': RBLX
+  '^tinder|^hinge|^match group': MTCH
+  '^bumble': BMBL
+  '^coinbase': COIN
+  '^sofi': SOFI
+  '^paypal': PYPL
+  '^block, inc|^square, inc': XYZ
+  '^pinterest': PINS
+  '^snap,? inc': SNAP
+  '^reddit': RDDT
+  '^lyft': LYFT
+  '^maplebear|^instacart': CART
+  '^etsy': ETSY
+  '^ebay': EBAY
+  '^amzn mobile|^amazon': AMZN
+  '^walmart': WMT
+  '^meta platforms|^instagram|^whatsapp': META
+  '^google llc': GOOGL
+  '^chime': CHYM
+  '^peloton': PTON
+  '^hims': HIMS
+  '^starbucks': SBUX
+  "^mcdonald": MCD
+  '^chipotle': CMG
+  '^dutch bros': BROS
+  '^draftkings': DKNG
+  '^fanduel|^betfair': FLUT
+  '^webull': BULL
+  '^mercadolibre|^mercado libre': MELI
+  '^shopify': SHOP
+  '^affirm': AFRM
+  '^klarna': KLAR
+  '^life360': LIF
+  '^nextdoor': KIND
+  '^yelp': YELP
+  '^zillow': Z
+  '^carvana': CVNA
+  '^expedia': EXPE
+  '^booking\.com': BKNG
+  '^tripadvisor': TRIP
+  '^disney': DIS
+  '^warner bros': WBD
+  '^roku': ROKU
+  '^peacock|^nbcuniversal': CMCSA
+  '^microsoft': MSFT
+  '^apple': AAPL
+  '^grindr': GRND
+  '^playtika': PLTK
+  '^take-two|^rockstar|^zynga': TTWO
+  '^electronic arts': EA
+  '^unity': U

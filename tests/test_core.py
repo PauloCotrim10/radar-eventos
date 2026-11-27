@@ -97,7 +97,9 @@ def test_priority_combo():
 
 def test_scoring_config_from_yaml(settings):
     cfg = ScoringConfig.from_settings(settings.raw)
-    assert "insiders" in cfg.strategy_weights and "structural" not in cfg.strategy_weights  # desligada → fora
+    assert "insiders" in cfg.strategy_weights
+    raw = {**settings.raw, "strategies": {**settings.raw["strategies"], "structural": {"enabled": False, "weight": 0.7}}}
+    assert "structural" not in ScoringConfig.from_settings(raw).strategy_weights  # desligada → fora
     assert frozenset({"money_flow", "insiders"}) in cfg.pair_bonus
     assert cfg.priority_combos and cfg.priority_combos[0][0] == ("insiders", "insider_cluster")
 

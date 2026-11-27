@@ -21,6 +21,10 @@ EVENT_PT = {
     "insider_cluster": "Cluster de compras de insiders", "insider_buy": "Compra de insider",
     "material_contract": "Contrato material", "contract": "Contrato público",
     "congress_cluster": "Vários congressistas", "congress_trade": "Trade de congressista",
+    "buyback_announced": "Novo programa de recompra", "spinoff_announced": "Spin-off anunciado",
+    "app_breakout": "App a subir na App Store", "patent_surge": "Pico de patentes", "manual_note": "Nota manual",
+    "social_trend": "Tendência social exponencial", "prediction_jump": "Salto em prediction market",
+    "earnings_surprise": "Surpresa nos resultados",
 }
 DIR_PT = {"bull": "🟢 ALTA", "bear": "🔴 BAIXA", "neutral": "⚪ NEUTRO"}
 

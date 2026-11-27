@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 
-from radar.alerts.formatting import DIR_PT, EVENT_PT, STRATEGY_PT, money
+from radar.alerts.formatting import DIR_PT, EVENT_PT, STRATEGY_PT
 from radar.core.logging import get_logger
 
 log = get_logger("reports")
@@ -117,6 +117,29 @@ def events_today(store, now: datetime) -> list[str]:
     return L
 
 
+def watchlist_section(radar, now: datetime) -> list[str]:
+    """Watchlist do setor (config.yaml → watchlist): variação do último fecho e sinais dos últimos 7 dias."""
+    from radar.strategies.watchlist import watchlist_tickers
+    groups = watchlist_tickers(radar.s.get("watchlist", {}) if hasattr(radar, "s") and hasattr(radar.s, "get") else {})
+    L = []
+    for g, tickers in groups.items():
+        if not tickers:
+            continue
+        px = radar.store.query(
+            "SELECT ticker, date, close FROM prices_daily WHERE ticker IN (SELECT unnest(?)) AND date >= ? ORDER BY date",
+            [tickers, (now - timedelta(days=10)).date()])
+        s = signals_frame(radar.store, now - timedelta(days=7), now)
+        s = s.filter(pl.col("ticker").is_in(tickers)) if not s.is_empty() else s
+        parts = []
+        for t in tickers:
+            c = px.filter(pl.col("ticker") == t)["close"]
+            chg = f"{(c[-1] / c[-2] - 1) * 100:+.1f}%" if c.len() >= 2 else "n/d"
+            n = s.filter(pl.col("ticker") == t).height if not s.is_empty() else 0
+            parts.append(f"{t} {chg}" + (f" ({n} sinais)" if n else ""))
+        L.append(f"<b>Watchlist {escape(g.replace('_', ' '))}:</b> " + ", ".join(parts))
+    return L
+
+
 def pre_open(radar, now: datetime | None = None) -> str:
     from radar.paper import short_fade as sf
     now = now or datetime.now(timezone.utc)
@@ -128,6 +151,7 @@ def pre_open(radar, now: datetime | None = None) -> str:
         L.append(radar.money_flow_summary())
     except Exception as exc:  # noqa: BLE001
         log.warning("report_money_flow_failed", error=str(exc)[:200])
+    L += [""] + watchlist_section(radar, now)
     L += ["", sf.summary(radar.store)]
     w = radar.store.query("SELECT ticker FROM paper_watchlist WHERE strategy = 'short_fade'")
     if not w.is_empty():

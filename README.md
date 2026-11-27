@@ -21,6 +21,7 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
 | Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. 13D/13G ligado em 2026-11-27 (164 sinais na 1.ª corrida). |
 | Ranking de fundos 13F por alpha | ✅ código + testes (2026-11-27); histórico a descarregar em segundo plano (~10 h), 1.º ranking útil às 02:30 depois de acabar |
+| **Dia 5** (2026-11-27) | ✅ Robustez (heartbeat, backup diário, logs rotativos, limpeza de cache, avisos de jobs; vigilante externo opcional) e módulos D (App Store, patentes), F (recompras, spin-offs) e H (notas manuais, watchlist). 113 testes |
 | **Dia 4** (2026-11-27) | ✅ Resumos pré-abertura/pós-fecho/semanal no Telegram, desempenho ao vivo dos sinais, dashboard Streamlit (8 separadores), paper trading do short de gaps (eToro demo, à espera das chaves). 103 testes |
 | **Dia 3** (2026-11-27) | ✅ Backtest a correr (`radar/backtest/`, 80 testes no total): 356 mil sinais históricos, 218 mil trades. **Nenhuma estratégia aprovada** — ver [reports/backtest_2026-11-27.md](reports/backtest_2026-11-27.md). PEAD e f13f ainda fora |
 | **Dia 2** (2026-11-27) | ✅ B em tempo quase real (Form 4 + 8-K pela SEC, a cada 2 min), C com anúncios do DoD (30 min), G Kalshi/Polymarket (15 min). ⏳ E (PEAD) pronto mas parado até haver `FINNHUB_API_KEY`. 1.ª corrida: 9 compras de insiders, 9 sinais 8-K, 16 contratos DoD mapeados |
@@ -143,6 +144,32 @@ R² ≥ 0,6, duplicação ≤ 7 dias, últimos 3 dias ≥ 3× a mediana da base,
 Confirmação entre fontes (+10 de força e +0,1 de confiança por fonte extra). Autores únicos / publicações < 0,3 →
 `social_bot_activity` (neutro); cashtags em micro/small caps → `social_pump_risk` (neutro). Jobs: incrementais de
 hora a hora, diários às 06:10 (Lisboa). Ainda **não tem backtest** (a Wikipedia dá histórico desde 2015: próximo passo).
+
+### Dia 5 — robustez e módulos D, F, H
+
+**Robustez** (`radar/core/maintenance.py`):
+
+| O quê | Quando | Notas |
+|---|---|---|
+| Heartbeat `<dados>\heartbeat.json` | 5 min | lido pelo vigilante externo |
+| Backup da base (EXPORT DATABASE parquet) | 03:30 Lisboa | `<dados>\backups\AAAAMMDD`, guarda 3 (~4 s) |
+| Limpeza da cache HTTP | domingo 04:00 | apaga respostas com > 180 dias |
+| Jobs que rebentam | sempre | `job:<id>` em source_health + aviso no Telegram (máx. 1 por job a cada 6 h; limpa quando volta a correr) |
+| Logs | — | `radar.log` rotativo (10 MB × 5) |
+| Vigilante externo (`scripts/watchdog.py`) | 15 min | **opcional, tarefa agendada à parte** (`scripts\install_watchdog.ps1`): se não houver heartbeat há > 20 min, tenta arrancar a tarefa e avisa no Telegram |
+
+**F. Eventos estruturais** (`radar/strategies/structural.py`, de hora a hora): pesquisa de texto completo da SEC nos
+8-K e anexos — **novos programas de recompra** (≈ 24 anúncios em 14 dias) e **spin-offs** anunciados pela
+empresa-mãe. Só data de entrega (sem hora) → entrada na sessão seguinte. Mudanças em índices: sem fonte gratuita.
+
+**D. Dados alternativos** (`radar/strategies/altdata.py`, 07:05 Lisboa): ranking diário top 100 grátis/pagas da App
+Store dos EUA (`appstore_ranks`); sinal quando uma app de uma editora cotada (`app_publishers.yaml`, ~60 editoras)
+entra no top 10 ou sobe ≥ 30 lugares (só com ≥ 3 dias de histórico). Patentes (Quiver) acumuladas; sinal de pico
+(≥ 3× a média mensal) só com ≥ 90 dias de histórico. Wikipedia/GDELT: no módulo social. Google Trends: sem API oficial.
+
+**H. Watchlist e notas manuais** (`radar/strategies/watchlist.py`): `notes.yaml` (relido a cada 15 min) → sinais
+`manual_note` com peso próprio; ⚠️ só informação pública. A watchlist do setor (`config.yaml` → `watchlist`) aparece no
+resumo pré-abertura.
 
 ### Dia 4 — resumos, dashboard e desempenho ao vivo (`radar/reports.py`, `dashboard/app.py`)
 

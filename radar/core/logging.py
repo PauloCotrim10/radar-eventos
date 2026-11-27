@@ -35,7 +35,9 @@ def setup_logging(secrets: list[str], log_file=None, level: int = logging.INFO) 
     # sob pythonw.exe (tarefa agendada, sem consola) sys.stdout é None: só ficheiro
     handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)] if sys.stdout else []
     if log_file:
-        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+        from logging.handlers import RotatingFileHandler
+        # 10 MB × 5 ficheiros; noutro processo com o ficheiro aberto (Windows) a rotação falha e tenta-se depois
+        handlers.append(RotatingFileHandler(log_file, maxBytes=10_000_000, backupCount=5, encoding="utf-8", delay=True))
     logging.basicConfig(level=level, format="%(message)s", handlers=handlers, force=True)
     # httpx regista URLs completos ao nível INFO; as chaves vão em cabeçalhos, mas silenciamos na mesma
     logging.getLogger("httpx").setLevel(logging.WARNING)

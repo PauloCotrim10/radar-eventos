@@ -104,9 +104,19 @@ strategies:                         # cada módulo liga/desliga sozinho
     min_change: 0.10                # ≥ 10 pontos de probabilidade em 24h
     min_volume_24h: { kalshi: 500, polymarket: 10000 }   # contratos (Kalshi) / USD (Polymarket)
     reaction_threshold: 0.01        # o ticker "já reagiu" se o último fecho andou ≥ 1% no sentido esperado
-  structural:    { enabled: false, weight: 0.7 }
-  altdata:       { enabled: false, weight: 0.3 }
-  watchlist:     { enabled: true,  weight: 0.3 }
+  structural:                       # módulo F — recompras novas e spin-offs (pesquisa de texto dos 8-K na SEC), de hora a hora
+    enabled: true
+    weight: 0.7
+    lookback_days: 3
+    kinds: [buyback, spinoff]       # mudanças em índices: sem fonte gratuita (anúncios da S&P DJI não estão na SEC)
+  altdata:                          # módulo D — App Store (Apple RSS) + patentes (Quiver), 07:05 Lisboa
+    enabled: true
+    weight: 0.3
+    publishers_file: app_publishers.yaml
+  watchlist:                        # módulo H — notas manuais (notes.yaml) + watchlist do setor (secção watchlist)
+    enabled: true
+    weight: 0.3
+    notes_file: notes.yaml
   social:                           # módulo A — social arbitrage (palavras-chave em social_keywords.yaml)
     enabled: true
     weight: 0.3
@@ -200,6 +210,10 @@ reports:
   pre_open_sections: [top_signals, top10, events_today, money_flow, paper_trading]
   post_close: "21:30"     # Lisboa
   weekly: "SUN 18:00"
+
+maintenance:                        # Dia 5 — robustez
+  backups_keep: 3                   # backups diários (03:30) em <dados>\backups (EXPORT DATABASE parquet)
+  cache_max_age_days: 180           # domingo 04:00 apaga respostas HTTP em cache mais velhas que isto
 
 paper_trading:
   short_fade:                       # candidato do backtest (reports/short_fade_*.md) — SÓ simulação

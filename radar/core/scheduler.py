@@ -18,11 +18,9 @@ def build_scheduler(radar) -> BlockingScheduler:
                               job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 600})
     minutes = int(radar.s.get("sources.quiver.poll_minutes", 15))
     sec_minutes = float(radar.s.get("sources.sec_edgar.poll_minutes", 2))
-    fast = {"sec_8k": sec_minutes}  # módulos com fonte própria em tempo quase real
+    fast = {"sec_8k": sec_minutes, "structural": 60}  # frequência própria (minutos)
     for name in radar.modules:
-        if name == "money_flow":
-            continue
-        if name == "social":  # recolha + deteção no mesmo job (ver abaixo)
+        if name in ("money_flow", "social", "altdata"):  # têm jobs próprios (recolha + deteção)
             continue
         if name == "earnings_pead":  # precisa do fecho do dia de reação: depois dos preços (23:15)
             trig = CronTrigger(day_of_week="mon-fri", hour=23, minute=45)
@@ -71,6 +69,8 @@ def build_scheduler(radar) -> BlockingScheduler:
                       id="paper:reconcile_intraday")
         sched.add_job(radar.paper_reconcile, CronTrigger(day_of_week="mon-fri", hour=16, minute=15, timezone=ny),
                       id="paper:reconcile")
+    if "altdata" in radar.modules:  # App Store + patentes, uma vez por dia
+        sched.add_job(radar.run_altdata, CronTrigger(hour=7, minute=5), id="module:altdata")
     # resumos (Lisboa) e export para o dashboard
     rep = radar.s.get("reports", {}) or {}
     hh, mm = (int(x) for x in str(rep.get("pre_open", "13:30")).split(":"))
@@ -84,5 +84,17 @@ def build_scheduler(radar) -> BlockingScheduler:
     sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=23, minute=15),
                   id="prices:daily")
     sched.add_job(radar.health_check, IntervalTrigger(hours=1), id="health")
+    # robustez (Dia 5): heartbeat para o vigilante externo, backup diário, limpeza de cache, avisos de jobs
+    from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED, EVENT_JOB_MISSED
+
+    from radar.core import maintenance as mt
+    mcfg = radar.s.get("maintenance", {}) or {}
+    sched.add_job(lambda: mt.write_heartbeat(radar.s.data_dir / "heartbeat.json", {"jobs": len(sched.get_jobs())}),
+                  IntervalTrigger(minutes=5), id="maintenance:heartbeat", next_run_time=datetime.now(sched.timezone))
+    sched.add_job(lambda: mt.backup_database(radar.store, radar.s.data_dir / "backups", int(mcfg.get("backups_keep", 3))),
+                  CronTrigger(hour=3, minute=30), id="maintenance:backup")
+    sched.add_job(lambda: mt.prune_cache(radar.s.cache_dir, int(mcfg.get("cache_max_age_days", 180))),
+                  CronTrigger(day_of_week="sun", hour=4, minute=0), id="maintenance:cache")
+    sched.add_listener(mt.JobErrorNotifier(radar), EVENT_JOB_ERROR | EVENT_JOB_MISSED | EVENT_JOB_EXECUTED)
     log.info("scheduler_built", jobs=[j.id for j in sched.get_jobs()])
     return sched

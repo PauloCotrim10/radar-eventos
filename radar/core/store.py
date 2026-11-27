@@ -119,6 +119,16 @@ CREATE TABLE IF NOT EXISTS f13f_days (       -- dias do histórico já descarreg
     buys INTEGER,
     done_at TIMESTAMPTZ
 );
+-- módulo D: ranking diário da App Store (EUA)
+CREATE TABLE IF NOT EXISTS appstore_ranks (
+    day DATE,
+    chart VARCHAR,
+    rank INTEGER,
+    app_id VARCHAR,
+    name VARCHAR,
+    artist VARCHAR,
+    PRIMARY KEY (day, chart, rank)
+);
 -- paper trading (Alpaca, conta paper)
 CREATE TABLE IF NOT EXISTS paper_watchlist (
     strategy VARCHAR,
