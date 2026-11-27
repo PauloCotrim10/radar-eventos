@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -19,6 +21,8 @@ def build_scheduler(radar) -> BlockingScheduler:
     fast = {"sec_8k": sec_minutes}  # módulos com fonte própria em tempo quase real
     for name in radar.modules:
         if name == "money_flow":
+            continue
+        if name == "social":  # recolha + deteção no mesmo job (ver abaixo)
             continue
         if name == "earnings_pead":  # precisa do fecho do dia de reação: depois dos preços (23:15)
             trig = CronTrigger(day_of_week="mon-fri", hour=23, minute=45)
@@ -44,8 +48,29 @@ def build_scheduler(radar) -> BlockingScheduler:
             sched.add_job(radar.run_money_flow, trig, args=[sub], id=f"money_flow:{sub}")
         if radar.s.get("money_flow.sub_signals.f13f.fund_ranking.enabled"):
             # histórico de 13F aos bocados (partilha o limite de pedidos do Quiver) + ranking diário
-            sched.add_job(radar.f13f_backfill, IntervalTrigger(minutes=minutes), id="money_flow:f13f_history")
+            # 1.ª corrida 2 min depois do arranque (reinícios do radar não devem atrasar o histórico)
+            sched.add_job(radar.f13f_backfill, IntervalTrigger(minutes=minutes), id="money_flow:f13f_history",
+                          next_run_time=datetime.now(sched.timezone) + timedelta(minutes=2))
             sched.add_job(radar.f13f_rank, CronTrigger(hour=2, minute=30), id="money_flow:fund_ranking")
+    if "social" in radar.modules:
+        # incrementais (Mastodon/Bluesky/X/Instagram) de hora a hora; diárias (Wikipedia/HN/GDELT/YouTube) às 06:10
+        sched.add_job(radar.collect_social, IntervalTrigger(hours=1), args=[["mastodon", "bluesky", "x", "instagram"]],
+                      id="social:hourly")
+        sched.add_job(radar.collect_social, CronTrigger(hour=6, minute=10),
+                      args=[["wikipedia", "hackernews", "gdelt", "youtube"]], id="social:daily")
+    if radar.paper_cfg().get("enabled") and radar.paper_broker is not None:
+        ny = "America/New_York"  # horário de NY (as mudanças de hora nos EUA e na UE não coincidem)
+        sched.add_job(radar.paper_watchlist, CronTrigger(day_of_week="mon-fri", hour=19, minute=30, timezone=ny),
+                      id="paper:watchlist")       # sempre depois dos preços do dia (23:15 Lisboa = 17:15–18:15 NY)
+        sched.add_job(radar.paper_enter, CronTrigger(day_of_week="mon-fri", hour=9, minute=31, timezone=ny),
+                      id="paper:enter")
+        sched.add_job(radar.paper_exit, CronTrigger(day_of_week="mon-fri", hour=15, minute=45, timezone=ny),
+                      id="paper:exit")            # Alpaca: MOC antes das 15:50; eToro: fecho a mercado
+        # eToro: a ordem de abertura confirma-se em segundos; reconciliar também a meio do dia apanha stops cedo
+        sched.add_job(radar.paper_reconcile, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=5, timezone=ny),
+                      id="paper:reconcile_intraday")
+        sched.add_job(radar.paper_reconcile, CronTrigger(day_of_week="mon-fri", hour=16, minute=15, timezone=ny),
+                      id="paper:reconcile")
     # preços do dia: Massive grouped daily fica disponível depois do fecho (21:00 Lisboa) + atraso
     sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=23, minute=15),
                   id="prices:daily")

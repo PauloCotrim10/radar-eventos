@@ -1,0 +1,34 @@
+# Módulo A — social arbitrage: palavras-chave (marcas, produtos) → ticker cotado nos EUA.
+#
+# Campos: keyword (nome único), ticker, type (brand | product | cashtag), direction (bull | bear; por defeito bull),
+#         wiki (artigo da Wikipedia em inglês; redirecionamentos resolvidos sozinhos), query (texto para HN/Bluesky/X/
+#         YouTube; por defeito = keyword), tags (hashtags para Mastodon/Instagram), news (consulta GDELT).
+# Sinal quando o volume de menções cresce de forma exponencial (ver radar/strategies/social.py).
+# ⚠️ Lista inicial: só empresas cotadas nos EUA cuja marca pesa nas vendas. Acrescenta as tuas.
+
+keywords:
+  - {keyword: Hoka, ticker: DECK, type: brand, wiki: Hoka_(company), query: "Hoka shoes", tags: [hoka], news: '"Hoka" shoes'}
+  - {keyword: UGG, ticker: DECK, type: brand, wiki: UGG_(brand), query: "Ugg boots", tags: [ugg]}
+  - {keyword: Crocs, ticker: CROX, type: brand, wiki: Crocs, tags: [crocs], news: Crocs}
+  - {keyword: Celsius, ticker: CELH, type: brand, wiki: Celsius_Holdings, query: "Celsius energy drink", tags: [celsius], news: '"Celsius energy"'}
+  - {keyword: Duolingo, ticker: DUOL, type: brand, wiki: Duolingo, tags: [duolingo], news: Duolingo}
+  - {keyword: CAVA, ticker: CAVA, type: brand, wiki: Cava_Group, query: "Cava restaurant", tags: [cava]}
+  - {keyword: e.l.f., ticker: ELF, type: brand, wiki: E.l.f._Cosmetics, query: "elf cosmetics", tags: [elfcosmetics]}
+  - {keyword: On Running, ticker: ONON, type: brand, wiki: On_(company), query: "On Running shoes", tags: [onrunning], news: '"On Running"'}
+  - {keyword: Birkenstock, ticker: BIRK, type: brand, wiki: Birkenstock, tags: [birkenstock], news: Birkenstock}
+  - {keyword: Dutch Bros, ticker: BROS, type: brand, wiki: Dutch_Bros_Coffee, query: "Dutch Bros", tags: [dutchbros]}
+  - {keyword: Sweetgreen, ticker: SG, type: brand, wiki: Sweetgreen, tags: [sweetgreen]}
+  - {keyword: Wingstop, ticker: WING, type: brand, wiki: Wingstop, tags: [wingstop]}
+  - {keyword: Abercrombie, ticker: ANF, type: brand, wiki: Abercrombie_&_Fitch, query: "Abercrombie", tags: [abercrombie]}
+  - {keyword: Hims, ticker: HIMS, type: brand, wiki: Hims_&_Hers_Health, query: "Hims Hers", tags: [hims]}
+  - {keyword: Roblox, ticker: RBLX, type: product, wiki: Roblox, tags: [roblox], news: Roblox}
+  - {keyword: Ozempic, ticker: NVO, type: product, wiki: Semaglutide, tags: [ozempic], news: Ozempic}
+  - {keyword: Wegovy, ticker: NVO, type: product, wiki: Wegovy, tags: [wegovy]}
+  - {keyword: Mounjaro, ticker: LLY, type: product, wiki: Tirzepatide, query: "Mounjaro OR Zepbound", tags: [mounjaro, zepbound], news: Zepbound}
+  - {keyword: Shake Shack, ticker: SHAK, type: brand, wiki: Shake_Shack, tags: [shakeshack]}
+  - {keyword: Chipotle, ticker: CMG, type: brand, wiki: Chipotle_Mexican_Grill, tags: [chipotle], news: Chipotle}
+  - {keyword: Lululemon, ticker: LULU, type: brand, wiki: Lululemon_Athletica, tags: [lululemon], news: Lululemon}
+  - {keyword: Peloton, ticker: PTON, type: brand, wiki: Peloton_Interactive, tags: [peloton]}
+  - {keyword: Monster Energy, ticker: MNST, type: brand, wiki: Monster_Energy, query: "Monster energy drink", tags: [monsterenergy]}
+  - {keyword: Palantir, ticker: PLTR, type: brand, wiki: Palantir_Technologies, tags: [palantir], news: Palantir}
+  - {keyword: Rivian, ticker: RIVN, type: brand, wiki: Rivian, tags: [rivian], news: Rivian}

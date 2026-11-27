@@ -23,11 +23,18 @@ class Secrets:
     massive_api_key: str = ""
     alpaca_api_key: str = ""
     alpaca_secret: str = ""
+    etoro_api_key: str = ""        # eToro Public API Key
+    etoro_user_key: str = ""       # eToro User Key criada para o ambiente DEMO (nunca Real)
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     finnhub_api_key: str = ""
     sec_user_agent: str = ""
     youtube_api_key: str = ""
+    x_bearer_token: str = ""       # X API (paga) — só com aprovação e teto de gastos
+    bsky_handle: str = ""          # Bluesky: conta + app password (a pesquisa passou a exigir login)
+    bsky_app_password: str = ""
+    ig_access_token: str = ""      # Instagram Graph API (conta Business/Creator)
+    ig_user_id: str = ""
 
     def __repr__(self) -> str:  # nunca mostrar valores
         state = {f.name: bool(getattr(self, f.name)) for f in fields(self)}

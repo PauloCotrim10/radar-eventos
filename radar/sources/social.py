@@ -1,0 +1,280 @@
+"""Fontes do módulo A (social arbitrage): contagens de menções de palavras-chave ao longo do tempo.
+
+Todas devolvem linhas (keyword, ts, granularity, count[, authors]) para a tabela `social_counts`.
+
+Gratuitas e oficiais (ligadas por defeito):
+- WikipediaSource  — visualizações diárias de artigos (Wikimedia REST; histórico desde 2015)
+- HackerNewsSource — nº de histórias/comentários por período (Algolia; qualquer intervalo, histórico)
+- MastodonSource   — publicações com uma hashtag (timeline pública do servidor; incremental)
+- GdeltSource      — volume de notícias (GDELT DOC 2.0; limite de 1 pedido / 5 s por IP)
+Precisam de credenciais (desligadas até haver chave no .env):
+- BlueskySource    — pesquisa de posts (BSKY_HANDLE + BSKY_APP_PASSWORD; a pesquisa pública passou a exigir login)
+- YouTubeSource    — vídeos publicados (YOUTUBE_API_KEY; 100 unidades de quota por pesquisa, 10 000/dia)
+- XSource          — contagens horárias de posts, 7 dias, num só pedido (X_BEARER_TOKEN; API paga — só com aprovação)
+- InstagramSource  — media recente por hashtag (Graph API: IG_ACCESS_TOKEN + IG_USER_ID de uma conta Business;
+                     máx. 30 hashtags diferentes por 7 dias)
+Sem API possível: Facebook (sem pesquisa pública de posts desde o fim do CrowdTangle); TikTok só via fornecedor
+pago (ex.: Apify), a ligar só com aprovação.
+
+Chaves sempre em cabeçalhos (YouTube: X-goog-api-key; Graph/X: Authorization), nunca no URL.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+import polars as pl
+
+from radar.sources.base import HttpSource, SourceError
+
+UA = "radar-eventos/0.1 (research; non-commercial)"  # só ASCII: os cabeçalhos HTTP não aceitam acentos
+COUNT_SCHEMA = {"source": pl.Utf8, "keyword": pl.Utf8, "ts": pl.Datetime("us", "UTC"), "granularity": pl.Utf8,
+                "count": pl.Float64, "authors": pl.Float64}
+
+
+def counts_df(rows: list[dict]) -> pl.DataFrame:
+    if not rows:
+        return pl.DataFrame(schema=COUNT_SCHEMA)
+    for r in rows:
+        r.setdefault("authors", None)
+    return pl.DataFrame(rows, schema=COUNT_SCHEMA)
+
+
+def hour_floor(t: datetime) -> datetime:
+    return t.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
+def _utc(d: date) -> datetime:
+    return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+
+
+# =============================================================================== Wikipedia
+class WikipediaSource(HttpSource):
+    name = "wikipedia"
+
+    def __init__(self, per_minute: float = 30, cache_dir: Path | None = None, client: httpx.Client | None = None,
+                 contact: str = ""):
+        # A política da Wikimedia pede um User-Agent com contacto (URL ou email); sem ele os pedidos são limitados
+        # (429). O contacto vem de config (sources.social.wikipedia.contact) e só se o utilizador o autorizar.
+        ua = f"radar-eventos/0.1 ({contact})" if contact else UA
+        super().__init__("https://wikimedia.org/api/rest_v1", {"User-Agent": ua, "Accept": "application/json"},
+                         per_minute, cache_dir, client=client, max_retries=1)
+        self._titles: dict[str, str] = {}
+
+    def canonical_title(self, title: str, lang: str = "en") -> str:
+        """Resolve redirecionamentos (as visualizações contam no artigo final, não no redirect)."""
+        if title in self._titles:
+            return self._titles[title]
+        js = self.get_json(f"https://{lang}.wikipedia.org/w/api.php",
+                           {"action": "query", "titles": title.replace("_", " "), "redirects": 1, "format": "json"},
+                           ttl=30 * 86400)
+        pages = (js.get("query") or {}).get("pages") or {}
+        page = next(iter(pages.values()), {})
+        out = (page.get("title") or title).replace(" ", "_") if "missing" not in page else title
+        self._titles[title] = out
+        return out
+
+    def daily_views(self, keyword: str, article: str, start: date, end: date, lang: str = "en") -> pl.DataFrame:
+        art = quote(self.canonical_title(article, lang), safe="")
+        try:
+            js = self.get_json(f"/metrics/pageviews/per-article/{lang}.wikipedia/all-access/user/{art}/daily/"
+                               f"{start:%Y%m%d}/{end:%Y%m%d}", ttl=6 * 3600)
+        except SourceError as exc:
+            if exc.status == 404:
+                return counts_df([])
+            raise
+        rows = [{"source": self.name, "keyword": keyword, "granularity": "day", "count": float(it["views"]),
+                 "ts": datetime.strptime(it["timestamp"][:8], "%Y%m%d").replace(tzinfo=timezone.utc)}
+                for it in js.get("items") or []]
+        return counts_df(rows)
+
+
+# =============================================================================== Hacker News (Algolia)
+class HackerNewsSource(HttpSource):
+    name = "hackernews"
+
+    def __init__(self, per_minute: float = 600, cache_dir: Path | None = None, client: httpx.Client | None = None):
+        # Algolia: até 10 000 pedidos/hora por IP
+        super().__init__("https://hn.algolia.com/api/v1", {"User-Agent": UA}, per_minute, cache_dir, client=client)
+
+    def count(self, query: str, start: datetime, end: datetime) -> int:
+        js = self.get_json("/search_by_date", {
+            "query": query, "hitsPerPage": 0,
+            "numericFilters": f"created_at_i>={int(start.timestamp())},created_at_i<{int(end.timestamp())}"}, ttl=0)
+        return int(js.get("nbHits") or 0)
+
+    def daily(self, keyword: str, query: str, days: list[date]) -> pl.DataFrame:
+        rows = [{"source": self.name, "keyword": keyword, "granularity": "day", "ts": _utc(d),
+                 "count": float(self.count(query, _utc(d), _utc(d) + timedelta(days=1)))} for d in days]
+        return counts_df(rows)
+
+
+# =============================================================================== Mastodon
+class MastodonSource(HttpSource):
+    name = "mastodon"
+
+    def __init__(self, instance: str = "https://mastodon.social", per_minute: float = 60,
+                 cache_dir: Path | None = None, client: httpx.Client | None = None):
+        super().__init__(instance, {"User-Agent": UA}, per_minute, cache_dir, client=client)
+
+    def tag_posts(self, tag: str, since: datetime, max_pages: int = 10) -> list[dict]:
+        """Publicações com #tag desde `since` (paginação para trás até passar `since`)."""
+        out, params = [], {"limit": 40}
+        for _ in range(max_pages):
+            page = self.get_json(f"/api/v1/timelines/tag/{quote(tag.lstrip('#'), safe='')}", params, ttl=0) or []
+            if not page:
+                break
+            for p in page:
+                t = datetime.fromisoformat(p["created_at"].replace("Z", "+00:00"))
+                if t < since:
+                    return out
+                out.append({"t": t, "author": (p.get("account") or {}).get("acct")})
+            params = {"limit": 40, "max_id": page[-1]["id"]}
+        return out
+
+    def hourly(self, keyword: str, tag: str, since: datetime) -> pl.DataFrame:
+        posts = self.tag_posts(tag, since)
+        if not posts:
+            return counts_df([])
+        df = pl.DataFrame(posts).with_columns(ts=pl.col("t").dt.truncate("1h"))
+        g = df.group_by("ts").agg(count=pl.len().cast(pl.Float64), authors=pl.col("author").n_unique().cast(pl.Float64))
+        return g.with_columns(source=pl.lit(self.name), keyword=pl.lit(keyword), granularity=pl.lit("hour")).select(
+            list(COUNT_SCHEMA)).cast(COUNT_SCHEMA)
+
+
+# =============================================================================== GDELT
+class GdeltSource(HttpSource):
+    name = "gdelt"
+
+    def __init__(self, per_minute: float = 2, cache_dir: Path | None = None, client: httpx.Client | None = None):
+        super().__init__("https://api.gdeltproject.org/api/v2/doc", {"User-Agent": UA}, per_minute, cache_dir,
+                         client=client, max_retries=1)
+
+    def daily(self, keyword: str, query: str, timespan: str = "3months") -> pl.DataFrame:
+        js = self.get_json("/doc", {"query": query, "mode": "timelinevolraw", "format": "json", "timespan": timespan},
+                           ttl=6 * 3600)
+        series = ((js or {}).get("timeline") or [{}])[0].get("data") or []
+        rows = []
+        for p in series:
+            t = datetime.strptime(str(p["date"])[:8], "%Y%m%d").replace(tzinfo=timezone.utc)
+            rows.append({"source": self.name, "keyword": keyword, "granularity": "day", "ts": t, "count": float(p["value"])})
+        df = counts_df(rows)
+        return df.group_by("source", "keyword", "ts", "granularity").agg(pl.col("count").sum(), pl.col("authors").first()) \
+            .select(list(COUNT_SCHEMA)) if not df.is_empty() else df
+
+
+# =============================================================================== com credenciais
+class BlueskySource(HttpSource):
+    name = "bluesky"
+
+    def __init__(self, handle: str, app_password: str, per_minute: float = 60, cache_dir: Path | None = None,
+                 client: httpx.Client | None = None):
+        super().__init__("https://bsky.social/xrpc", {"User-Agent": UA}, per_minute, cache_dir, client=client)
+        self.handle, self._pw, self._jwt = handle, app_password, None
+
+    def _auth(self) -> None:
+        if self._jwt:
+            return
+        r = self.client.post(f"{self.base_url}/com.atproto.server.createSession",
+                             json={"identifier": self.handle, "password": self._pw})
+        if r.status_code >= 400:
+            raise SourceError(self.name, r.status_code, "login falhou")
+        self._jwt = r.json()["accessJwt"]
+        self.client.headers["Authorization"] = f"Bearer {self._jwt}"
+
+    def hourly(self, keyword: str, query: str, since: datetime, max_pages: int = 5) -> pl.DataFrame:
+        self._auth()
+        posts, cursor = [], None
+        for _ in range(max_pages):
+            params = {"q": query, "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 100, "sort": "latest"}
+            if cursor:
+                params["cursor"] = cursor
+            js = self.get_json("/app.bsky.feed.searchPosts", params, ttl=0)
+            for p in js.get("posts") or []:
+                posts.append({"t": datetime.fromisoformat(p["indexedAt"].replace("Z", "+00:00")),
+                              "author": (p.get("author") or {}).get("did")})
+            cursor = js.get("cursor")
+            if not cursor:
+                break
+        if not posts:
+            return counts_df([])
+        df = pl.DataFrame(posts).with_columns(ts=pl.col("t").dt.truncate("1h"))
+        g = df.group_by("ts").agg(count=pl.len().cast(pl.Float64), authors=pl.col("author").n_unique().cast(pl.Float64))
+        return g.with_columns(source=pl.lit(self.name), keyword=pl.lit(keyword), granularity=pl.lit("hour")).select(
+            list(COUNT_SCHEMA)).cast(COUNT_SCHEMA)
+
+
+class YouTubeSource(HttpSource):
+    name = "youtube"
+
+    def __init__(self, api_key: str, per_minute: float = 30, cache_dir: Path | None = None,
+                 client: httpx.Client | None = None):
+        super().__init__("https://www.googleapis.com/youtube/v3", {"X-goog-api-key": api_key, "User-Agent": UA},
+                         per_minute, cache_dir, client=client)
+
+    def daily_count(self, keyword: str, query: str, day: date) -> pl.DataFrame:
+        """Estimativa do nº de vídeos publicados no dia (pageInfo.totalResults; 100 unidades de quota)."""
+        js = self.get_json("/search", {"part": "id", "q": query, "type": "video", "maxResults": 1,
+                                       "publishedAfter": _utc(day).isoformat().replace("+00:00", "Z"),
+                                       "publishedBefore": (_utc(day) + timedelta(days=1)).isoformat().replace("+00:00", "Z")},
+                           ttl=7 * 86400 if day < date.today() else 0)
+        n = float(((js or {}).get("pageInfo") or {}).get("totalResults") or 0)
+        return counts_df([{"source": self.name, "keyword": keyword, "granularity": "day", "ts": _utc(day), "count": n}])
+
+
+class XSource(HttpSource):
+    """X API v2 — /2/tweets/counts/recent: contagens horárias dos últimos 7 dias num só pedido. Paga."""
+    name = "x"
+
+    def __init__(self, bearer: str, per_minute: float = 10, cache_dir: Path | None = None,
+                 client: httpx.Client | None = None):
+        super().__init__("https://api.x.com/2", {"Authorization": f"Bearer {bearer}", "User-Agent": UA},
+                         per_minute, cache_dir, client=client)
+
+    def hourly(self, keyword: str, query: str) -> pl.DataFrame:
+        js = self.get_json("/tweets/counts/recent", {"query": f"({query}) -is:retweet lang:en", "granularity": "hour"},
+                           ttl=0)
+        rows = [{"source": self.name, "keyword": keyword, "granularity": "hour", "count": float(d["tweet_count"]),
+                 "ts": datetime.fromisoformat(d["start"].replace("Z", "+00:00"))} for d in (js or {}).get("data") or []]
+        return counts_df(rows)
+
+
+class InstagramSource(HttpSource):
+    """Instagram Graph API (conta Business/Creator): hashtag → media recente (últimas 24h). Máx. 30 hashtags / 7 dias."""
+    name = "instagram"
+
+    def __init__(self, access_token: str, ig_user_id: str, per_minute: float = 20, cache_dir: Path | None = None,
+                 client: httpx.Client | None = None):
+        super().__init__("https://graph.facebook.com/v21.0", {"Authorization": f"Bearer {access_token}", "User-Agent": UA},
+                         per_minute, cache_dir, client=client)
+        self.user = ig_user_id
+
+    def hashtag_id(self, tag: str) -> str | None:
+        js = self.get_json("/ig_hashtag_search", {"user_id": self.user, "q": tag.lstrip("#")}, ttl=30 * 86400)
+        data = (js or {}).get("data") or []
+        return data[0]["id"] if data else None
+
+    def hourly(self, keyword: str, tag: str, since: datetime, max_pages: int = 4) -> pl.DataFrame:
+        hid = self.hashtag_id(tag)
+        if not hid:
+            return counts_df([])
+        url, params, posts = f"/{hid}/recent_media", {"user_id": self.user, "fields": "timestamp", "limit": 50}, []
+        for _ in range(max_pages):
+            js = self.get_json(url, params, ttl=0) or {}
+            for m in js.get("data") or []:
+                t = datetime.fromisoformat(m["timestamp"].replace("+0000", "+00:00"))
+                if t >= since:
+                    posts.append({"t": t})
+            url = ((js.get("paging") or {}).get("next"))
+            params = None
+            if not url:
+                break
+        if not posts:
+            return counts_df([])
+        g = pl.DataFrame(posts).with_columns(ts=pl.col("t").dt.truncate("1h")).group_by("ts").agg(
+            count=pl.len().cast(pl.Float64))
+        return g.with_columns(source=pl.lit(self.name), keyword=pl.lit(keyword), granularity=pl.lit("hour"),
+                              authors=pl.lit(None, pl.Float64)).select(list(COUNT_SCHEMA)).cast(COUNT_SCHEMA)

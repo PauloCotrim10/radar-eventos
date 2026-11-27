@@ -46,6 +46,17 @@ sources:
     aliases_file: dod_aliases.yaml  # subsidiárias → ticker (ex.: Electric Boat → GD)
   usaspending:                      # não usado em tempo real: contratos do DoD só aparecem com 90 dias de atraso
     enabled: false
+  social:                           # módulo A; as pagas/com conta só ligam com credenciais no .env
+    wikipedia: { enabled: true, contact: "" }   # visualizações diárias; a Wikimedia pede contacto no User-Agent (sem ele: 429)
+    hackernews: { enabled: true }   # Algolia (grátis, histórico)
+    mastodon: { enabled: true, instance: "https://mastodon.social" }
+    gdelt: { enabled: true }        # volume de notícias; limite 1 pedido / 5 s por IP (o radar usa 1 / 30 s)
+    bluesky: { enabled: true }      # precisa de BSKY_HANDLE + BSKY_APP_PASSWORD
+    youtube: { enabled: true }      # precisa de YOUTUBE_API_KEY (grátis, 10 000 unidades/dia)
+    x: { enabled: false }           # PAGO — precisa de aprovação, teto de gastos e X_BEARER_TOKEN
+    instagram: { enabled: true }    # precisa de IG_ACCESS_TOKEN + IG_USER_ID (conta Business); máx. 30 hashtags/7 dias
+    tiktok: { enabled: false }      # sem API comercial; só via fornecedor pago (ex.: Apify) com aprovação
+    facebook: { enabled: false }    # sem API pública de pesquisa de posts (CrowdTangle terminou em 2024)
   finra:                            # short volume diário + short interest quinzenal (grátis)
     enabled: false
 
@@ -96,7 +107,18 @@ strategies:                         # cada módulo liga/desliga sozinho
   structural:    { enabled: false, weight: 0.7 }
   altdata:       { enabled: false, weight: 0.3 }
   watchlist:     { enabled: true,  weight: 0.3 }
-  social:        { enabled: false, weight: 0.3 }
+  social:                           # módulo A — social arbitrage (palavras-chave em social_keywords.yaml)
+    enabled: true
+    weight: 0.3
+    keywords_file: social_keywords.yaml
+    lookback_days: 60
+    detector:                       # crescimento exponencial (radar/strategies/social.py)
+      window_days: 7
+      baseline_days: 28
+      max_doubling_days: 7          # duplica em ≤ 7 dias
+      min_r2: 0.6                   # ajuste exponencial razoável (não um pico isolado)
+      min_ratio: 3.0                # últimos 3 dias ≥ 3× a mediana dos 28 dias anteriores
+      min_z: 3.0
 
 money_flow:                         # módulo J — Signal.strategy="money_flow", Signal.sub_type abaixo
   # weight de cada sub-sinal multiplica a strength (0–100) dos seus sinais
@@ -113,7 +135,7 @@ money_flow:                         # módulo J — Signal.strategy="money_flow"
       fund_ranking:                 # peso de cada fundo pelo alpha histórico das suas compras vs SPY
         enabled: true
         history_start: 2021-11-01   # Quiver /live/sec13fchanges?date= tem histórico desde ~nov/2021
-        pages_per_run: 120          # backfill: páginas de 10 000 linhas por corrida (a cada 15 min; ~4 min de quota)
+        pages_per_run: 400          # backfill: páginas de 10 000 linhas por corrida (a cada 15 min; ~13 min a 30/min)
         min_increase: 0.5           # compra com convicção: posição nova ou reforço ≥ 50% das ações
         min_value: 100_000          # ... e ≥ 100 mil USD
         benchmark: SPY
@@ -180,6 +202,18 @@ reports:
   weekly: "SUN 18:00"
 
 paper_trading:
+  short_fade:                       # candidato do backtest (reports/short_fade_*.md) — SÓ simulação
+    enabled: true
+    broker: etoro                   # etoro (DEMO: ETORO_API_KEY + ETORO_USER_KEY de ambiente Demo) | alpaca (PAPER)
+    min_gap: 0.10                   # abertura ≥ +10% face ao fecho anterior (preço às 9:31 NY)
+    min_vol_x: 3.0                  # volume da véspera ≥ 3× a média de 20 sessões
+    min_price: 5.0
+    min_adv: 2_000_000
+    max_per_day: 5                  # os de maior gap
+    position_pct: 0.05              # 5% do capital por short
+    stop_pct: 0.30                  # stop de compra GTC a +30%
+    hold_sessions: 5                # recompra ao fecho (MOC) da 5.ª sessão
+                                    # shortable: eToro = leverageConfigs com direção "short" em CFD; Alpaca = easy-to-borrow
   starting_capital: 100_000
   max_position_pct: 0.04
   max_sector_pct: 0.25

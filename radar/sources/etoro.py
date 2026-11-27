@@ -1,0 +1,100 @@
+"""eToro Public API — SÓ ambiente DEMO (carteira virtual). Nenhuma ordem real.
+
+Documentação: https://api-portal.etoro.com (lida em 2026-11-27).
+- Autenticação: cabeçalhos x-api-key (Public API Key), x-user-key (User Key de ambiente **Demo**) e x-request-id
+  (UUID por pedido, também usado como referência idempotente nas ordens). As chaves Demo e Real são diferentes.
+- Todos os caminhos de negociação usados aqui têm o segmento `/demo/`; o cliente recusa caminhos sem ele.
+- Short de ações = CFD (`transaction: "sellShort"`, `settlementType: "cfd"`), com `stopLossRate` obrigatório.
+- Limites: ~20 pedidos/min nas ordens, 60/min em carteira e consultas, 120/min em dados de mercado.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+
+import httpx
+
+from radar.core.logging import get_logger, redact
+from radar.sources.base import RateLimiter, SourceError
+
+BASE = "https://public-api.etoro.com"
+log = get_logger("source.etoro")
+
+
+class EtoroDemo:
+    name = "etoro"
+
+    def __init__(self, api_key: str, user_key: str, client: httpx.Client | None = None) -> None:
+        if not api_key or not user_key:
+            raise SourceError(self.name, "CONFIG", "ETORO_API_KEY / ETORO_USER_KEY (chave DEMO) em falta no .env")
+        self.client = client or httpx.Client(timeout=30)
+        self.client.headers.update({"x-api-key": api_key, "x-user-key": user_key, "Accept": "application/json"})
+        self.trade_limiter = RateLimiter(18)   # ordens: 20/min
+        self.info_limiter = RateLimiter(55)    # carteira/consultas: 60/min
+        self.data_limiter = RateLimiter(110)   # dados de mercado: 120/min
+        self._ids: dict[str, int] = {}
+
+    def _req(self, method: str, path: str, limiter: RateLimiter, request_id: str | None = None, **kw):
+        if "/trading/" in path and "/demo/" not in path:
+            raise SourceError(self.name, "CONFIG", "só são permitidos endpoints DEMO do eToro")
+        for attempt in range(4):
+            limiter.wait()
+            headers = {"x-request-id": request_id or str(uuid.uuid4())}
+            try:
+                r = self.client.request(method, BASE + path, headers=headers, **kw)
+            except httpx.TransportError as exc:
+                log.warning("transport_error", path=path, error=redact(str(exc)))
+                time.sleep(2 ** attempt)
+                continue
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+                time.sleep(float(r.headers.get("retry-after") or 2 ** (attempt + 1)))
+                continue
+            if r.status_code >= 400:
+                raise SourceError(self.name, r.status_code, redact(r.text[:300]))
+            return r.json() if r.content else None
+        raise SourceError(self.name, "ERR", path)
+
+    # ------------------------------------------------------------------ instrumentos e dados
+    def instrument_id(self, symbol: str) -> int | None:
+        if symbol in self._ids:
+            return self._ids[symbol]
+        js = self._req("GET", "/api/v1/market-data/search", self.data_limiter, params={"internalSymbolFull": symbol}) or {}
+        for it in js.get("items") or []:
+            if str(it.get("internalSymbolFull", "")).upper() == symbol.upper():
+                self._ids[symbol] = int(it["instrumentId"])
+                return self._ids[symbol]
+        return None
+
+    def rates(self, instrument_ids: list[int]) -> dict[int, dict]:
+        out = {}
+        for i in range(0, len(instrument_ids), 100):
+            chunk = instrument_ids[i:i + 100]
+            js = self._req("GET", "/api/v1/market-data/instruments/rates", self.data_limiter,
+                           params={"instrumentIds": ",".join(str(x) for x in chunk)}) or {}
+            for r in js.get("rates") or []:
+                out[int(r["instrumentID"])] = r
+        return out
+
+    def eligibility(self, symbols: list[str]) -> dict[str, dict]:
+        js = self._req("POST", "/api/v2/trading/info/demo/eligibility", self.trade_limiter,
+                       json={"symbols": symbols[:100], "currency": "USD"}) or {}
+        return {str(e.get("symbol", "")).upper(): e for e in js.get("eligibilities") or []}
+
+    # ------------------------------------------------------------------ carteira demo
+    def portfolio(self) -> dict:
+        return (self._req("GET", "/api/v1/trading/info/demo/pnl", self.info_limiter) or {}).get("clientPortfolio") or {}
+
+    def order_lookup(self, order_id: int | str) -> dict:
+        return self._req("GET", "/api/v2/trading/info/demo/orders:lookup", self.info_limiter, params={"orderId": order_id})
+
+    # ------------------------------------------------------------------ ordens demo
+    def open_short(self, instrument_id: int, amount_usd: float, stop_rate: float, request_id: str) -> dict:
+        body = {"action": "open", "transaction": "sellShort", "instrumentId": instrument_id, "settlementType": "cfd",
+                "orderType": "mkt", "leverage": 1, "amount": round(amount_usd, 2), "orderCurrency": "usd",
+                "stopLossRate": round(stop_rate, 4), "stopLossType": "fixed"}
+        return self._req("POST", "/api/v2/trading/execution/demo/orders", self.trade_limiter, request_id=request_id, json=body)
+
+    def close_position(self, position_id: int, instrument_id: int) -> dict:
+        return self._req("POST", f"/api/v1/trading/execution/demo/market-close-orders/positions/{position_id}",
+                         self.trade_limiter, json={"InstrumentID": instrument_id, "UnitsToDeduct": None})

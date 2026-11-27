@@ -119,6 +119,54 @@ CREATE TABLE IF NOT EXISTS f13f_days (       -- dias do histórico já descarreg
     buys INTEGER,
     done_at TIMESTAMPTZ
 );
+-- paper trading (Alpaca, conta paper)
+CREATE TABLE IF NOT EXISTS paper_watchlist (
+    strategy VARCHAR,
+    ticker VARCHAR,
+    signal_date DATE,
+    prev_close DOUBLE,
+    vol_x DOUBLE,
+    adv20 DOUBLE,
+    PRIMARY KEY (strategy, ticker)
+);
+CREATE TABLE IF NOT EXISTS paper_trades (
+    trade_id VARCHAR PRIMARY KEY,
+    strategy VARCHAR,
+    broker VARCHAR,          -- etoro (demo) | alpaca (paper)
+    ticker VARCHAR,
+    side VARCHAR,
+    qty BIGINT,
+    amount DOUBLE,           -- USD investidos na posição
+    entry_date DATE,
+    ref_price DOUBLE,
+    prev_close DOUBLE,
+    gap DOUBLE,
+    entry_order_id VARCHAR,
+    position_id VARCHAR,
+    entry_fill DOUBLE,
+    stop_order_id VARCHAR,
+    stop_price DOUBLE,
+    exit_due DATE,
+    exit_order_id VARCHAR,
+    exit_ref_price DOUBLE,
+    exit_fill DOUBLE,
+    exit_date DATE,
+    status VARCHAR,          -- open | closing | closed | stopped | not_filled
+    pnl DOUBLE,
+    ret DOUBLE,
+    note VARCHAR,
+    updated_at TIMESTAMPTZ
+);
+-- módulo A (social): contagens de menções por fonte, palavra-chave e período (hora ou dia)
+CREATE TABLE IF NOT EXISTS social_counts (
+    source VARCHAR,
+    keyword VARCHAR,
+    ts TIMESTAMPTZ,        -- início do período (UTC)
+    granularity VARCHAR,   -- 'hour' | 'day'
+    count DOUBLE,
+    authors DOUBLE,        -- autores únicos (quando a fonte os dá; deteção de bots)
+    PRIMARY KEY (source, keyword, ts, granularity)
+);
 CREATE TABLE IF NOT EXISTS fund_alpha (      -- ranking atual dos fundos (recalculado todos os dias)
     fund VARCHAR PRIMARY KEY,
     as_of DATE,
@@ -134,6 +182,10 @@ CREATE TABLE IF NOT EXISTS fund_alpha (      -- ranking atual dos fundos (recalc
 """
 
 
+MIGRATIONS = [("paper_trades.broker", "VARCHAR"), ("paper_trades.amount", "DOUBLE"),
+              ("paper_trades.position_id", "VARCHAR"), ("paper_trades.exit_ref_price", "DOUBLE")]
+
+
 class Store:
     def __init__(self, path: Path | str) -> None:
         self.path = str(path)
@@ -141,6 +193,8 @@ class Store:
         self.con = duckdb.connect(self.path)
         self.con.execute("SET TimeZone='UTC'").fetchall()
         self.con.execute(SCHEMA)
+        for col, typ in MIGRATIONS:  # colunas acrescentadas depois de as tabelas existirem
+            self.con.execute(f"ALTER TABLE {col.split('.')[0]} ADD COLUMN IF NOT EXISTS {col.split('.')[1]} {typ}").fetchall()
 
     def close(self) -> None:
         self.con.close()

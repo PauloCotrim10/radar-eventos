@@ -23,7 +23,48 @@ Estado detalhado: `README.md`.
    contratos do DoD (30 min), Kalshi/Polymarket (15 min), PEAD com Finnhub. **Falta:** o utilizador criar a
    `FINNHUB_API_KEY` (finnhub.io, grátis) e pô-la no `.env`; depois reiniciar a tarefa → o módulo E e a receita
    para a materialidade dos contratos ligam sozinhos. Rever `prediction_markets.yaml` (exposições provisórias).
-4. **Dia 3:** backtest (insiders, contratos, Congresso, PEAD, 8-K, cada sub-sinal J); Dia 4 resumos/dashboard/paper (Alpaca).
+4. ~~**Dia 3**~~ — backtest feito em 2026-11-27 (`radar/backtest/`, relatório em `reports/backtest_2026-11-27.md`):
+   **nenhuma estratégia aprovada**; contra ações aleatórias da mesma dimensão só 13D/13G bull (+0,22%, t 2,5) e
+   insiders bull (+0,26%, t 1,4) mostram algo; 8-K bull é pior que o aleatório.
+   **Afinamento feito** (`python -m radar.backtest tune`, `reports/tuning_2026-11-27.md`): 20 hipóteses
+   pré-registadas + 3 744 variantes, treino 2022–2024 / teste 2025–2026 → nada confirma; objetivo do utilizador
+   (≥ 2× SPY fora da amostra) não atingido. Melhor candidato (não aprovado): insiders com 3+ compradores,
+   detenção 60 sessões → teste +28% vs SPY +23%, DD 6%. Uma variante "2,6× SPY" (short de small caps em
+   distribuição) era falsa: lucro de colapsos de ações de cêntimos, impossível de shortar → levou às correções do
+   preço real e do custo de empréstimo.
+   **Sinais novos:** PEAD por reação (8-K Item 2.02, sem Finnhub) testado → `pead_up` tem conteúdo (vs aleatório
+   +0,80% t 3,1 treino / +0,57% t 1,7 teste) mas coberto −0,02% no teste: não confirma. 13F (`f13f_top`,
+   `f13f_consensus`) implementado e testado, **à espera do fim do backfill** (`remaining_days` do evento
+   `f13f_backfill_step` em `C:\RadarData\logs\radar.log`; 400 páginas/15 min). Depois:
+   `Stop-ScheduledTask RadarEventos; python -m radar.backtest snapshot; Start-ScheduledTask RadarEventos`, e
+   `python -m radar.backtest run` + `tune`. PEAD com surpresa vs estimativas continua à espera da FINNHUB_API_KEY.
+5. **Dia 4:** resumos diários, dashboard, paper trading (Alpaca) — lê `<dados>\backtest\approved.json`.
+6. **Módulo A (social)** — feito em 2026-11-27 (README "A. Social arbitrage"): Wikipedia, HN, Mastodon, GDELT
+   ligados; Bluesky/YouTube/Instagram à espera de credenciais; X/TikTok pagos (só com aprovação + teto de gastos);
+   Facebook sem API. **Pendente do utilizador:** contacto (email/URL) para o User-Agent da Wikipedia
+   (`sources.social.wikipedia.contact`; sem ele a Wikimedia responde 429). Falta backtest do detetor (histórico da
+   Wikipedia desde 2015).
+7. **Subidas explosivas** (`python -m radar.backtest.explosive`, `reports/explosive_2026-11-27.md`): 0,1% dos dias;
+   ~58% têm 8-K antes da abertura (2.02 resultados, 7.01, 8.01, 1.01); insiders/Congresso/13D antes NÃO antecipam
+   (lift ≈ 1). Comprar na abertura com gap perde (−1,5% a −5% por trade); "8-K + gap" passa no treino e falha no
+   teste. Observação a verificar (não pré-registada): gaps ≥ 10% após pico de volume caem −7% a −12% em 5 sessões
+   em treino E teste → candidato a short, mas com os problemas de empréstimo/locate em small caps.
+   O utilizador pediu "3% ao dia de média": explicado que não é atingível de forma sustentada.
+8. **Short de gaps após pico de volume — verificado** (`python -m radar.backtest.short_fade`,
+   `reports/short_fade_2026-11-27.md`): gap ≥ +10% na abertura + volume da véspera ≥ 3× → short na abertura.
+   Preço real ≥ $5, empréstimo 50%/ano: +5% (1 sessão) a +8% (5 sessões) por trade, t 6–9, positivo em todos os anos
+   e liquidez L/M/S; concentração moderada (top 10 tickers = 17%). O open diário = abertura das 9:30 (verificado com
+   barras de 1 min em 40 eventos: diferença 0,0%). Riscos: cauda enorme (pior 1% perde > 100%, pior trade −500% sem
+   stop); com stop +30% a média cai para ~+3,8% (5 sessões); carteira 5%/trade, stop +30%: CAGR ~+36–53%, DD 15–20%.
+   **Não validado fora da amostra** (regra descoberta com todo o histórico); locate/custo real de empréstimo
+   desconhecidos (Alpaca só faz short em easy-to-borrow).
+9. **Paper trading do short de gaps — construído** (`radar/paper/short_fade.py`, `radar/sources/alpaca.py`, 4 jobs no
+   horário de NY, tabela `paper_trades`; README "Paper trading"). O utilizador tem conta eToro → corretora por defeito
+   = **eToro DEMO** (`radar/sources/etoro.py`, `radar/paper/brokers.py`; só caminhos `/demo/`; short por CFD).
+   Alpaca PAPER continua como alternativa. **Parado até o utilizador pôr `ETORO_API_KEY` + `ETORO_USER_KEY` (chave
+   criada com Environment = Demo) no `.env` e reiniciar a tarefa.** Primeira entrada possível: 9:31 NY da sessão
+   seguinte à 1.ª lista (19:30 NY). A API do eToro foi implementada pela documentação e testada só com simulação:
+   na 1.ª execução real (demo) confirmar nomes de campos (ex.: `unrealizedPnL`, formato de `date` nas cotações).
 
 ## Decisões em vigor (não mudar sem perguntar)
 - Só sinais e paper trading; nenhuma ordem real. Nenhum serviço pago novo sem aprovação.

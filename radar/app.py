@@ -77,6 +77,9 @@ class Radar:
             poly = PolymarketSource(cache_dir=self.s.cache_dir) if self.s.get("sources.polymarket.enabled") else None
             mods["prediction"] = PredictionModule(cfg["prediction"], self.meta, kalshi=kalshi, polymarket=poly,
                                                   ret_lookup=lambda t: last_return(self.store, t))
+        if cfg.get("social", {}).get("enabled"):
+            from radar.strategies.social import SocialModule
+            mods["social"] = SocialModule(self.store, cfg["social"], self.meta)
         if cfg.get("sec_8k", {}).get("enabled") and self.sec is not None:
             from radar.strategies.sec_realtime import EightKModule
             mods["sec_8k"] = EightKModule(self.sec, cfg["sec_8k"], self.meta)
@@ -108,6 +111,113 @@ class Radar:
             from radar.strategies.fund_alpha import load_weights
             mods["money_flow"].fund_weights = load_weights(self.store)
         return mods
+
+    # ------------------------------------------------------------------ paper trading (Alpaca, SÓ paper)
+    def paper_cfg(self) -> dict:
+        return self.s.get("paper_trading.short_fade", {}) or {}
+
+    @property
+    def paper_broker(self):
+        """Corretora de simulação (eToro DEMO ou Alpaca PAPER), ou None se faltarem chaves / estratégia desligada."""
+        if getattr(self, "_broker", None) is None and self.paper_cfg().get("enabled"):
+            from radar.paper.brokers import AlpacaBroker, EtoroBroker
+            from radar.sources.base import SourceError
+            sec, which = self.s.secrets, self.paper_cfg().get("broker", "etoro")
+            try:
+                if which == "etoro":
+                    from radar.sources.etoro import EtoroDemo
+                    self._broker = EtoroBroker(EtoroDemo(sec.etoro_api_key, sec.etoro_user_key))
+                elif which == "alpaca":
+                    from radar.sources.alpaca import AlpacaPaper
+                    self._broker = AlpacaBroker(AlpacaPaper(sec.alpaca_api_key, sec.alpaca_secret))
+                else:
+                    raise SourceError("paper", "CONFIG", f"corretora desconhecida: {which}")
+            except SourceError as exc:
+                log.warning("paper_disabled", reason=str(exc))
+                self._broker = False
+        return self._broker or None
+
+    def _paper(self, step: str, fn):
+        if self.paper_broker is None:
+            return []
+        try:
+            out = fn()
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"paper:{step}", ok=False, error=str(exc))
+            log.error("paper_failed", step=step, error=str(exc)[:300])
+            return []
+        self.store.record_health(f"paper:{step}", ok=True, rows=len(out) if hasattr(out, "__len__") else 0)
+        return out
+
+    def paper_watchlist(self):
+        from radar.paper import short_fade as sf
+        stocks = {t for t, m in self.meta.items() if m.get("cap_bucket")}  # ações com market cap (CS/ADRC)
+        return self._paper("watchlist", lambda: sf.build_watchlist(self.store, stocks, self.paper_cfg()))
+
+    def paper_enter(self):
+        from radar.paper import short_fade as sf
+        done = self._paper("enter", lambda: sf.enter(self.store, self.paper_broker, self.paper_cfg()))
+        if done:
+            self.send_system(f"<b>📄 Paper ({self.paper_broker.name} demo) — short de gaps: entradas</b> (simulação)\n"
+                             + "\n".join(f"• {r['ticker']}: short ${r['amount']:,.0f} @ ~${r['ref_price']:.2f} "
+                                         f"(gap {r['gap'] * 100:+.0f}%), stop ${r['stop_price']}, saída a {r['exit_due']}"
+                                         for r in done))
+        return done
+
+    def paper_exit(self):
+        from radar.paper import short_fade as sf
+        return self._paper("exit", lambda: sf.exit_due(self.store, self.paper_broker))
+
+    def paper_reconcile(self):
+        from radar.paper import short_fade as sf
+        upd = self._paper("reconcile", lambda: sf.reconcile(self.store, self.paper_broker))
+        if any(r.get("status") in ("closed", "stopped") for r in upd or []):
+            self.send_system(sf.summary(self.store))
+        return upd
+
+    # ------------------------------------------------------------------ social (módulo A)
+    def social_sources(self) -> dict:
+        """Fontes sociais ativas: as gratuitas por config; as outras só se houver credenciais no .env."""
+        from radar.sources import social as so
+        c, sec = self.s.get("sources.social", {}) or {}, self.s.secrets
+        on = lambda k: (c.get(k) or {}).get("enabled", False)  # noqa: E731
+        out = {}
+        if on("wikipedia"):
+            out["wikipedia"] = so.WikipediaSource(cache_dir=self.s.cache_dir,
+                                                  contact=(c.get("wikipedia") or {}).get("contact", ""))
+        if on("hackernews"):
+            out["hackernews"] = so.HackerNewsSource()
+        if on("mastodon"):
+            out["mastodon"] = so.MastodonSource((c.get("mastodon") or {}).get("instance", "https://mastodon.social"))
+        if on("gdelt"):
+            out["gdelt"] = so.GdeltSource(cache_dir=self.s.cache_dir)
+        if on("bluesky") and sec.bsky_handle and sec.bsky_app_password:
+            out["bluesky"] = so.BlueskySource(sec.bsky_handle, sec.bsky_app_password)
+        if on("youtube") and sec.youtube_api_key:
+            out["youtube"] = so.YouTubeSource(sec.youtube_api_key, cache_dir=self.s.cache_dir)
+        if on("x") and sec.x_bearer_token:
+            out["x"] = so.XSource(sec.x_bearer_token)
+        if on("instagram") and sec.ig_access_token and sec.ig_user_id:
+            out["instagram"] = so.InstagramSource(sec.ig_access_token, sec.ig_user_id)
+        return out
+
+    def collect_social(self, only: list[str] | None = None) -> dict:
+        """Recolhe contagens das fontes sociais e corre o módulo A (deteção de crescimento exponencial)."""
+        mod = self.modules.get("social")
+        if mod is None:
+            return {}
+        from radar.strategies.social import collect
+        try:
+            res = collect(self.store, self.social_sources(), mod.keywords,
+                          history_days=int(self.s.get("strategies.social.lookback_days", 60)),
+                          only=set(only) if only else None)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("social:collect", ok=False, error=str(exc))
+            log.error("social_collect_failed", error=str(exc)[:300])
+            return {}
+        self.store.record_health("social:collect", ok=True, rows=sum(v for k, v in res.items() if not k.endswith("_errors")))
+        res["signals"] = self.run_module("social")
+        return res
 
     def _revenue(self, ticker: str) -> float | None:
         """Receita anual (Finnhub, cache 30 dias) para a materialidade dos contratos; None se falhar."""
@@ -346,7 +456,7 @@ class Radar:
         for r in self.store.query("SELECT * FROM source_health").iter_rows(named=True):
             if (r["consecutive_failures"] or 0) >= 3:
                 problems.append(f"❌ {r['source']}: {r['consecutive_failures']} falhas seguidas — {r['last_error']}")
-            elif r["last_nonempty"] and not r["source"].startswith(("money_flow:", "sec:", "dod:")) and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
+            elif r["last_nonempty"] and not r["source"].startswith(("money_flow:", "sec:", "dod:", "social", "paper:")) and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
                 problems.append(f"⚠️ {r['source']}: sem dados há mais de {stale_h:.0f}h")
         if problems:
             self.send_system("<b>Saúde das fontes</b>\n" + "\n".join(problems))

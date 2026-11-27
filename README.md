@@ -21,6 +21,7 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
 | Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. 13D/13G ligado em 2026-11-27 (164 sinais na 1.ª corrida). |
 | Ranking de fundos 13F por alpha | ✅ código + testes (2026-11-27); histórico a descarregar em segundo plano (~10 h), 1.º ranking útil às 02:30 depois de acabar |
+| **Dia 3** (2026-11-27) | ✅ Backtest a correr (`radar/backtest/`, 80 testes no total): 356 mil sinais históricos, 218 mil trades. **Nenhuma estratégia aprovada** — ver [reports/backtest_2026-11-27.md](reports/backtest_2026-11-27.md). PEAD e f13f ainda fora |
 | **Dia 2** (2026-11-27) | ✅ B em tempo quase real (Form 4 + 8-K pela SEC, a cada 2 min), C com anúncios do DoD (30 min), G Kalshi/Polymarket (15 min). ⏳ E (PEAD) pronto mas parado até haver `FINNHUB_API_KEY`. 1.ª corrida: 9 compras de insiders, 9 sinais 8-K, 16 contratos DoD mapeados |
 
 ### Correr 24/7 (Agendador de Tarefas do Windows)
@@ -69,6 +70,102 @@ Unregister-ScheduledTask -TaskName RadarEventos -Confirm:$false      # remover
 | **C. Contratos DoD** (`dod.py`) | RSS de contratos do war.gov (ex-defense.gov), a cada 30 min; publicado ~22:00 Lisboa | Cada parágrafo é um contrato ≥ $7,5M. Empresa → ticker por `dod_aliases.yaml` (subsidiárias: Electric Boat → GD, Sikorsky → LMT, …) e depois pelo nome exato normalizado. Contratos com vários adjudicatários ("will compete") são ignorados. Entram no módulo C com `sub_type = "dod"`. **USAspending não é usada:** os contratos do DoD só lá aparecem com 90 dias de atraso. |
 | **E. Resultados / PEAD** (`earnings.py`) | Finnhub (calendário com EPS/receita reais vs estimados), 23:45 seg–sex | Surpresa de EPS ≥ 10% (ou receita ≥ 3%) **e** confirmação no dia de reação: retorno vs SPY ≥ 3% no mesmo sentido com volume ≥ 1,5×. "amc" → reação na sessão seguinte. Horizonte 60 dias. Com a chave, a Finnhub dá também a receita anual para a materialidade dos contratos (em vez do market cap). **Parado até haver `FINNHUB_API_KEY`.** |
 | **G. Prediction markets** (`prediction.py`) | Kalshi + Polymarket (APIs públicas), a cada 15 min | Mercados e tickers expostos em `prediction_markets.yaml` (lista inicial provisória). Sinal quando a probabilidade muda ≥ 10 pontos em 24h (as APIs dão o preço de há 24h) e o ticker ainda não reagiu no último fecho (< 1% no sentido esperado). |
+
+### Dia 3 — backtest (`radar/backtest/`)
+
+```powershell
+Stop-ScheduledTask RadarEventos; & $py -m radar.backtest snapshot; Start-ScheduledTask RadarEventos   # ~1 min parado
+& $py -m radar.backtest run [--refresh] [--only insiders contracts ...]                               # radar continua a correr
+```
+
+- **Snapshot:** `prices_daily` e `tickers` exportados para parquet (`<dados>\backtest\snapshot`), para o backtest não
+  precisar da base bloqueada pela tarefa 24/7.
+- **Histórico de sinais** (guardado em `<dados>\backtest\history`, só se descarrega uma vez): Quiver insiders e
+  contratos por páginas, Congresso pelo bulk, 8-K pela API submissions da SEC, 13D/13G pelos índices diários da SEC,
+  acumulação por volume calculada dia a dia a partir dos preços. Os sinais saem dos **mesmos módulos** do radar.
+- **Event study** (`engine.py`): entrada no fecho da 1.ª sessão de NY em que o sinal já era público (depois das
+  15:30 de NY ou só com data → sessão seguinte); universo point-in-time (volume médio 20d ≥ $2M, preço ≥ $2);
+  saídas a 1/5/20/60 sessões; deslistadas saem no último preço; custos de ida e volta por market cap
+  (10/20/40/80 pb, 50 se desconhecido); retorno anormal vs SPY e IWM; bear = vendido.
+- **Comparações:** sinais aleatórios (mesmo dia e direção, universo líquido), walk-forward anual do limiar de
+  strength (escolhido só com trades já fechados), confluência com outra estratégia nos 30 dias anteriores,
+  por tipo de evento, market cap e setor.
+- **Aprovação** (20 sessões): n ≥ 30; média > 0 vs SPY e vs IWM; t ≥ 2; média > 0 fora da amostra; melhor que
+  aleatório; max drawdown da carteira mensal < 15%. Resultado em `<dados>\backtest\reports\backtest_<data>.md`
+  e `<dados>\backtest\approved.json` (lido pelo paper trading no Dia 4).
+- **Aleatório comparável:** ação comum líquida da mesma classe de market cap, mesmo dia, mesma direção (sem ETFs:
+  os alavancados/inversos decaem e enviesavam a base). É a medida que isola o efeito do sinal da deriva do universo.
+
+**Afinamento (2026-11-27, `python -m radar.backtest tune`, [reports/tuning_2026-11-27.md](reports/tuning_2026-11-27.md)):**
+20 hipóteses pré-registadas + 3 744 variantes (detenção 1–60 sessões), seleção só em 2022–2024, teste 2025–2026.
+Nenhuma confirma; o objetivo "≥ 2× o SPY fora da amostra" não foi atingido. As variantes que parecem 2–3,6× o SPY
+no treino caem para −1,4× a 1,2× no teste (sobreajuste). Correções feitas pelo caminho: filtro de preço com o preço
+REAL do dia (splits da Massive; antes passavam ações de cêntimos), vendas a descoberto só ≥ $5 e com custo de
+empréstimo (1/3/10% ao ano), aleatório comparável por liquidez point-in-time.
+
+**Sinais novos (2026-11-27):**
+- **PEAD por reação** (`signals.earnings_reaction`, sem Finnhub): 8-K com Item 2.02 + reação no 1.º dia ≥ ±4% vs
+  SPY com volume ≥ 2×; entrada na sessão SEGUINTE à reação (só a deriva). 19 367 sinais. `pead_up` é o 1.º sinal
+  com conteúdo consistente: vs aleatório comparável +0,80% (t 3,1) no treino e +0,57% (t 1,7) no teste, mas o
+  retorno coberto no teste é −0,02% → não confirma e fica longe de 2× SPY. `pead_down` não funciona.
+- **13F** (`signals.f13f_signals`): `f13f_top` (compra com convicção de fundo com peso ≥ 1,5 num ranking refeito
+  no início de cada trimestre só com horizontes já terminados) e `f13f_consensus` (3+ fundos no mesmo ticker e
+  trimestre). O snapshot passa a incluir `f13f_buys`. **Ainda sem resultados:** o histórico de 13F está a
+  descarregar dentro do radar; depois correr `snapshot` (tarefa parada), `run` e `tune`.
+
+**1.º resultado (2026-11-27, nov/2021 → nov/2026):** nenhuma estratégia aprovada. A deriva do universo domina: SPY
++54% vs IWM +21%; uma small cap líquida ao acaso perdeu ~1,2% para o SPY por 20 sessões (líquido de custos), por
+isso quase todos os sinais "bull" perdem para o SPY e os "bear" ganham. Contra o aleatório comparável, o melhor é
+13D/13G bull (+0,22%, t 2,5) e insiders bull (+0,26%, t 1,4); os 8-K "bull" (sobretudo Item 1.01) são **piores**
+que o aleatório (−0,46%, t −2,7). Contratos: só 57 trades (limiar de 1% do market cap muito raro).
+
+### A. Social arbitrage (`radar/sources/social.py`, `radar/strategies/social.py`)
+
+Deteta **crescimento exponencial** do volume de menções de marcas/produtos ligados a tickers
+(`social_keywords.yaml`, 25 marcas iniciais: Hoka/UGG → DECK, Celsius → CELH, Duolingo → DUOL, …).
+
+| Fonte | Estado | Notas |
+|---|---|---|
+| Wikipedia (visualizações) | ✅ ligado | histórico de 60 dias logo no início; a Wikimedia pede contacto no User-Agent (`sources.social.wikipedia.contact`), sem ele responde 429 |
+| Hacker News (Algolia) | ✅ ligado | contagens por dia, com histórico |
+| Mastodon (hashtags) | ✅ ligado | incremental, de hora a hora; conta autores únicos (deteção de bots) |
+| GDELT (notícias) | ✅ ligado | 1 pedido / 30 s; o GDELT limita por IP e pode responder 429 |
+| Bluesky | ⏳ precisa de `BSKY_HANDLE` + `BSKY_APP_PASSWORD` | a pesquisa pública passou a exigir login |
+| YouTube | ⏳ precisa de `YOUTUBE_API_KEY` | grátis, 10 000 unidades/dia (100 por pesquisa) |
+| Instagram | ⏳ precisa de `IG_ACCESS_TOKEN` + `IG_USER_ID` | Graph API com conta Business; máx. 30 hashtags / 7 dias |
+| X | ❌ desligado | **pago** — só com aprovação, teto de gastos e `X_BEARER_TOKEN` (`/2/tweets/counts/recent`: 7 dias por hora num pedido) |
+| TikTok | ❌ | sem API comercial; só via fornecedor pago (ex.: Apify), com aprovação |
+| Facebook | ❌ | sem API pública de pesquisa de posts desde o fim do CrowdTangle (2024) |
+
+**Detetor** (função pura `exponential_growth`): janela de 7 dias vs base de 28 dias; declive de ln(contagem),
+R² ≥ 0,6, duplicação ≤ 7 dias, últimos 3 dias ≥ 3× a mediana da base, z ≥ 3 e volume mínimo por fonte.
+Confirmação entre fontes (+10 de força e +0,1 de confiança por fonte extra). Autores únicos / publicações < 0,3 →
+`social_bot_activity` (neutro); cashtags em micro/small caps → `social_pump_risk` (neutro). Jobs: incrementais de
+hora a hora, diários às 06:10 (Lisboa). Ainda **não tem backtest** (a Wikipedia dá histórico desde 2015: próximo passo).
+
+### Paper trading — short de gaps após pico de volume (`radar/paper/short_fade.py`)
+
+Candidato do backtest ([reports/short_fade_2026-11-27.md](reports/short_fade_2026-11-27.md)), **não validado fora da
+amostra**: o paper trading serve para o medir ao vivo. **Só simulação**, numa de duas corretoras
+(`paper_trading.short_fade.broker` no `config.yaml`; interface comum em `radar/paper/brokers.py`):
+
+- **eToro DEMO** (por defeito) — `radar/sources/etoro.py` (Public API); o cliente recusa qualquer caminho de
+  negociação sem `/demo/`. Short = CFD (`sellShort`, alavancagem 1, stop-loss no próprio pedido); só ações com
+  `leverageConfigs` de direção "short". Sem relógio de mercado na API: horário da NYSE com feriados. Saída = fecho a
+  mercado às 15:45 NY; preço de saída de um stop fica ≈ nível do stop (o eToro não o devolve diretamente).
+  Chaves: `ETORO_API_KEY` + `ETORO_USER_KEY` de ambiente **Demo**.
+- **Alpaca PAPER** — `radar/sources/alpaca.py`; recusa qualquer endpoint que não seja `paper-api.alpaca.markets`;
+  short só em ações easy-to-borrow; saída por ordem ao fecho (MOC). Chaves: `ALPACA_API_KEY` + `ALPACA_SECRET`.
+
+| Hora (NY) | Job | O quê |
+|---|---|---|
+| 19:30 (véspera) | `paper:watchlist` | volume ≥ 3× a média de 20 sessões, fecho ≥ $5, liquidez ≥ $2M/dia |
+| 9:31 | `paper:enter` | gap (preço IEX / fecho anterior) ≥ +10%, ação shortable e easy-to-borrow → venda a descoberto de 5% do capital (máx. 5 por dia, maiores gaps) + stop de compra GTC a +30% |
+| 15:45 | `paper:exit` | 5.ª sessão: cancela o stop e recompra ao fecho (ordem MOC) |
+| 16:15 | `paper:reconcile` | preços de execução, stops disparados, P&L (`paper_trades`) + resumo no Telegram |
+
+Parâmetros em `config.yaml` → `paper_trading.short_fade`. **Arranca só com as chaves da corretora escolhida no `.env`**
+(depois reiniciar a tarefa). Também reconcilia de hora a hora durante a sessão (apanha stops cedo).
 
 ### J. Money flow / smart money
 
