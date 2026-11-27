@@ -47,6 +47,31 @@ def calibrate(paired: pl.DataFrame, col: str = "diff_20") -> list[dict]:
     return sorted(rows, key=lambda r: r["key"])
 
 
+def live_adjustments(live: pl.DataFrame, min_n: int = 30, col: str = "abn_iwm_20") -> list[dict]:
+    """Ajuste ao vivo (dias 8+): 1 + 0,05 × t (t limitado a ±4 → ×0,8–1,2), só com ≥ min_n sinais fechados."""
+    rows = []
+    if live.is_empty() or col not in live.columns:
+        return rows
+    for (strat, d), g in live.group_by(["strat", "direction"]):
+        x = g[col].drop_nulls()
+        n = x.len()
+        sd = x.std() if n > 1 else None
+        t = (x.mean() / sd * math.sqrt(n)) if sd else None
+        adj = 1.0 if n < min_n or t is None else round(1 + 0.05 * max(-4.0, min(4.0, t)), 2)
+        rows.append({"key": f"{strat}:{d}", "n": n, "mean": x.mean() if n else None, "t": t, "adjust": adj})
+    return sorted(rows, key=lambda r: r["key"])
+
+
+def write_live_yaml(rows: list[dict], path: Path) -> None:
+    head = ("# Gerado todos os domingos pelo radar (ajuste ao vivo dos pesos) — NÃO editar à mão.\n"
+            f"# {date.today()}: ajuste = 1 + 0,05 × t do retorno ao vivo vs IWM a 20 sessões (±4 → ×0,8–1,2), só com\n"
+            "# ≥ 30 sinais fechados; multiplica o calibration.yaml (backtest).\n")
+    body = {"live_adjust": {r["key"]: r["adjust"] for r in rows},
+            "evidence": {r["key"]: {"n": r["n"], "mean": None if r["mean"] is None else round(r["mean"], 5),
+                                    "t": None if r["t"] is None else round(r["t"], 2)} for r in rows}}
+    path.write_text(head + yaml.safe_dump(body, sort_keys=True, allow_unicode=True), encoding="utf-8")
+
+
 def write_yaml(rows: list[dict], path: Path) -> None:
     head = ("# Gerado por `python -m radar.backtest.calibrate` — NÃO editar à mão (volta a gerar depois de cada backtest).\n"
             f"# {date.today()}: multiplicador por estratégia:direção = 1 + 0,1 × t (±5), metade se treino/teste discordam,\n"

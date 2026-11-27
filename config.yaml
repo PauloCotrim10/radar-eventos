@@ -193,6 +193,7 @@ money_flow:                         # módulo J — Signal.strategy="money_flow"
 
 scoring:
   calibration_file: calibration.yaml          # multiplicadores por estratégia:direção (python -m radar.backtest.calibrate)
+  calibration_live_file: calibration_live.yaml # ajuste ao vivo (domingos), multiplica o anterior
   confluence_bonus_per_extra_strategy: 0.15   # +15% por estratégia independente extra no mesmo sentido
   confluence_pairs_bonus:                     # bónus extra para combinações específicas
     money_flow+insiders: 0.20
@@ -216,7 +217,8 @@ reports:
   pre_open: "13:30"       # Lisboa — inclui secção "Money flow" (13D/13G, acumulações, short interest, rotação)
   pre_open_sections: [top_signals, top10, events_today, money_flow, paper_trading]
   post_close: "21:30"     # Lisboa
-  weekly: "SUN 18:00"
+  weekly: "SUN 18:00"               # 17:45 recalibração ao vivo dos pesos · 18:00 semanal · 18:10 estado go / no-go
+  gonogo_final_date: 2026-12-29     # dia ~34 (dia 1 = 2026-11-26): relatório final go / no-go às 19:00 Lisboa
 
 maintenance:                        # Dia 5 — robustez
   backups_keep: 3                   # backups diários (03:30) em <dados>\backups (EXPORT DATABASE parquet)

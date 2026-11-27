@@ -51,8 +51,12 @@ Estado detalhado: `README.md`.
      trocavam de sinal (ruído) — usar sempre --draws.
    - Sinais 13F validados ao vivo: sub-sinal money_flow `f13f_conviction` (f13f_consensus + f13f_top, mesma lógica
      do backtest); backfill de 13F lê também os dias recentes ainda abertos.
-   Próximo (spec): Dias 8–10 — afinar com dados reais à medida que chegam; X/TikTok só com aprovação + teto de gastos;
-   PEAD com surpresas vs estimativas quando houver FINNHUB_API_KEY; paper trading quando houver chaves Demo do eToro.
+6d. **Dias 8–34 — em modo automático** (README "Dias 8–34"): recalibração ao vivo aos domingos 17:45
+   (`calibration_live.yaml`), estado go / no-go aos domingos 18:10 (`radar/gonogo.py`, com proteção t ≥ 2 no backtest
+   recente), decisão final agendada para 2026-12-29 19:00. Estado inicial: nenhuma GO. **Bloqueios do utilizador:**
+   chaves Demo do eToro (sem elas o paper do short de gaps não arranca e o go/no-go dele fica com 0 trades),
+   FINNHUB_API_KEY. **X/TikTok (dias 11–15): o utilizador decidiu NÃO ligar por agora (2026-11-27)** — rever depois
+   do go/no-go de 29/12 com dados ao vivo.
 6. **Módulo A (social)** — feito em 2026-11-27 (README "A. Social arbitrage"): Wikipedia, HN, Mastodon, GDELT
    ligados; Bluesky/YouTube/Instagram à espera de credenciais; X/TikTok pagos (só com aprovação + teto de gastos);
    Facebook sem API. Contacto da Wikimedia resolvido (WIKIMEDIA_CONTACT no .env); backtest feito (item 6c).

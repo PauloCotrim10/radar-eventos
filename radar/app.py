@@ -162,6 +162,36 @@ class Radar:
             self.send_system(text)
         return text
 
+    def recalibrate_live(self) -> dict:
+        """Domingo: ajusta os pesos com o desempenho ao vivo dos sinais (calibration_live.yaml) e recarrega o score."""
+        from radar.backtest.calibrate import live_adjustments, write_live_yaml
+        from radar.core.config import ROOT
+        from radar.core.scoring import ScoringConfig
+        from radar.reports import live_performance
+        try:
+            rows = live_adjustments(live_performance(self.store, days=180))
+            write_live_yaml(rows, ROOT / (self.s.get("scoring.calibration_live_file") or "calibration_live.yaml"))
+            self.scoring = ScoringConfig.from_settings(self.s.raw)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("report:recalibrate", ok=False, error=str(exc))
+            log.error("recalibrate_failed", error=str(exc)[:300])
+            return {}
+        changed = {r["key"]: r["adjust"] for r in rows if r["adjust"] != 1.0}
+        log.info("recalibrate_live", strategies=len(rows), adjusted=changed)
+        return changed
+
+    def gonogo(self, final: bool = False) -> list[dict]:
+        """Avaliação go / no-go (critérios da especificação); semanal e final ao dia ~34."""
+        from radar import gonogo as gg
+        try:
+            rows = gg.run(self, final=final)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("report:gonogo", ok=False, error=str(exc))
+            log.error("gonogo_failed", error=str(exc)[:300])
+            return []
+        self.send_system(gg.telegram_text(rows, datetime.now(timezone.utc), final))
+        return rows
+
     def export_dashboard(self) -> dict:
         from radar.reports import export_dashboard
         try:

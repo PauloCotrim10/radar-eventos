@@ -78,7 +78,19 @@ def build_scheduler(radar) -> BlockingScheduler:
     sched.add_job(radar.report, CronTrigger(day_of_week="mon-fri", hour=hh, minute=mm), args=["pre"], id="report:pre")
     hh, mm = (int(x) for x in str(rep.get("post_close", "21:30")).split(":"))
     sched.add_job(radar.report, CronTrigger(day_of_week="mon-fri", hour=hh, minute=mm), args=["post"], id="report:post")
+    sched.add_job(radar.recalibrate_live, CronTrigger(day_of_week="sun", hour=17, minute=45), id="report:recalibrate")
     sched.add_job(radar.report, CronTrigger(day_of_week="sun", hour=18, minute=0), args=["weekly"], id="report:weekly")
+    sched.add_job(radar.gonogo, CronTrigger(day_of_week="sun", hour=18, minute=10), id="report:gonogo")
+    final_day = rep.get("gonogo_final_date")
+    if final_day:
+        from zoneinfo import ZoneInfo
+
+        from apscheduler.triggers.date import DateTrigger
+        lis = ZoneInfo("Europe/Lisbon")
+        run_at = datetime.fromisoformat(f"{final_day}T19:00:00").replace(tzinfo=lis)
+        if run_at > datetime.now(lis):
+            sched.add_job(radar.gonogo, DateTrigger(run_date=f"{final_day} 19:00:00", timezone="Europe/Lisbon"),
+                          kwargs={"final": True}, id="report:gonogo_final")
     sched.add_job(radar.export_dashboard, IntervalTrigger(minutes=15), id="dashboard:export",
                   next_run_time=datetime.now(sched.timezone) + timedelta(minutes=1))
     # preços do dia: Massive grouped daily fica disponível depois do fecho (21:00 Lisboa) + atraso

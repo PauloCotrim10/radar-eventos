@@ -21,6 +21,7 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
 | Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. 13D/13G ligado em 2026-11-27 (164 sinais na 1.ª corrida). |
 | Ranking de fundos 13F por alpha | ✅ código + testes (2026-11-27); histórico a descarregar em segundo plano (~10 h), 1.º ranking útil às 02:30 depois de acabar |
+| **Dias 8–34** | ⏳ Automático: recalibração ao vivo e estado go / no-go aos domingos, decisão final a 2026-12-29. Bloqueado no utilizador: chaves Demo do eToro (paper), FINNHUB_API_KEY (PEAD com estimativas). X/TikTok: decidido não ligar por agora (rever após 29/12) |
 | **Dias 6–7** (2026-11-27) | ✅ Backtest social com a Wikipedia (não confirma no teste), calibração dos pesos por estratégia:direção (5 sorteios), sinais 13F validados ao vivo. 122 testes |
 | **Dia 5** (2026-11-27) | ✅ Robustez (heartbeat, backup diário, logs rotativos, limpeza de cache, avisos de jobs; vigilante externo opcional) e módulos D (App Store, patentes), F (recompras, spin-offs) e H (notas manuais, watchlist). 113 testes |
 | **Dia 4** (2026-11-27) | ✅ Resumos pré-abertura/pós-fecho/semanal no Telegram, desempenho ao vivo dos sinais, dashboard Streamlit (8 separadores), paper trading do short de gaps (eToro demo, à espera das chaves). 103 testes |
@@ -148,6 +149,22 @@ R² ≥ 0,6, duplicação ≤ 7 dias, últimos 3 dias ≥ 3× a mediana da base,
 Confirmação entre fontes (+10 de força e +0,1 de confiança por fonte extra). Autores únicos / publicações < 0,3 →
 `social_bot_activity` (neutro); cashtags em micro/small caps → `social_pump_risk` (neutro). Jobs: incrementais de
 hora a hora, diários às 06:10 (Lisboa). Ainda **não tem backtest** (a Wikipedia dá histórico desde 2015: próximo passo).
+
+### Dias 8–34 — automático: afinar com dados reais e decisão go / no-go
+
+Estes dias são sobretudo **tempo real**: sinais ao vivo e paper trading a acumular. O radar faz sozinho:
+
+| Quando (Lisboa) | O quê |
+|---|---|
+| domingo 17:45 | **Recalibração ao vivo** (`calibration_live.yaml`): ajuste = 1 + 0,05 × t do retorno ao vivo vs IWM a 20 sessões (±4 → ×0,8–1,2), só com ≥ 30 sinais fechados; multiplica o `calibration.yaml` do backtest e recarrega o score |
+| domingo 18:10 | **Estado go / no-go** (`radar/gonogo.py`) no Telegram e em `reports/gonogo_<data>.md` |
+| 2026-12-29 19:00 (dia ~34) | **Decisão final go / no-go** (`reports/gonogo_final_2026-12-29.md`) |
+
+Critérios (especificação, secção 7) por estratégia: ≥ 30 trades (backtest recente 12 meses + ao vivo/paper); retorno a
+20 sessões acima do IWM depois de custos no backtest recente **com t ≥ 2** (proteção acrescentada: sem ela, +0,02% do
+Congresso passava) e ao vivo (≥ 10 trades); drawdown < 15%; ao vivo coerente com o backtest (mesmo sinal ou < 2 erros-
+padrão). Estado em 2026-11-27: **nenhuma GO** — o backtest dos últimos 12 meses não bate o IWM em nenhuma estratégia
+de sinais e o paper ainda não começou. GO nunca é ordem: a decisão de dinheiro real é do utilizador.
 
 ### Dias 6–7 — social com dados reais e calibração dos pesos
 

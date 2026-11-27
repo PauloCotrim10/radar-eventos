@@ -37,8 +37,10 @@ def signals_frame(store, since: datetime, until: datetime | None = None) -> pl.D
 
 
 def strat_key(df: pl.DataFrame) -> pl.DataFrame:
+    """Chave por estratégia igual à do backtest/calibração (13D e 13G juntos em sched_13dg)."""
+    sub = pl.col("sub_type").str.replace(r"^sched_13[dg]$", "sched_13dg")
     return df.with_columns(strat=pl.when(pl.col("strategy") == "money_flow").then(
-        pl.concat_str([pl.lit("money_flow:"), pl.col("sub_type")])).otherwise(pl.col("strategy")))
+        pl.concat_str([pl.lit("money_flow:"), sub])).otherwise(pl.col("strategy")))
 
 
 def live_performance(store, days: int = 120, now: datetime | None = None, horizons=(1, 5, 20)) -> pl.DataFrame:

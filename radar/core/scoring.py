@@ -49,9 +49,14 @@ class ScoringConfig:
         import yaml
 
         from radar.core.config import ROOT
-        cal_file = ROOT / (raw.get("scoring", {}).get("calibration_file") or "calibration.yaml")
-        cal = (yaml.safe_load(Path(cal_file).read_text(encoding="utf-8")) or {}) if Path(cal_file).exists() else {}
+        def load(name: str) -> dict:
+            f = ROOT / name
+            return (yaml.safe_load(Path(f).read_text(encoding="utf-8")) or {}) if Path(f).exists() else {}
+        cal = load(raw.get("scoring", {}).get("calibration_file") or "calibration.yaml")
+        live = load(raw.get("scoring", {}).get("calibration_live_file") or "calibration_live.yaml")
         sw = {str(k): float(v) for k, v in (cal.get("signal_weights") or {}).items()}
+        for k, adj in (live.get("live_adjust") or {}).items():  # ajuste ao vivo (dias 8+) multiplica o do backtest
+            sw[str(k)] = round(sw.get(str(k), 1.0) * float(adj), 3)
         cfg = cls._from_raw(raw)
         cfg.signal_weights = sw
         return cfg
