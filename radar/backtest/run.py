@@ -194,7 +194,8 @@ def report_md(res: dict, generated: str) -> str:
           "- 8-K: a API submissions da SEC traz as ~1 000 entregas mais recentes por empresa; nas que entregam muito, "
           "o histórico é mais curto.",
           "- 13D/13G: índices diários só têm a data (entrada na sessão seguinte).",
-          "- PEAD fora (falta FINNHUB_API_KEY); f13f fora até o histórico de 13F acabar de descarregar.",
+          "- PEAD só por reação ao 8-K 2.02 (surpresa vs estimativas precisa da FINNHUB_API_KEY); 13F entra pela data "
+          "de entrega (só data → sessão seguinte), ranking de fundos calculado em cada trimestre só com o passado.",
           "- Carteira mensal é uma aproximação (cabaz equiponderado por mês de entrada, retorno a 20 sessões)."]
     return "\n".join(L) + "\n"
 
