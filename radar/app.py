@@ -57,10 +57,42 @@ class Radar:
             mods["contracts"] = ContractsModule(self.quiver, cfg["contracts"], self.meta)
         if cfg.get("congress", {}).get("enabled"):
             mods["congress"] = CongressModule(self.quiver, cfg["congress"], self.meta)
+        if cfg.get("money_flow", {}).get("enabled"):
+            from radar.sources.base import SourceError
+            from radar.sources.finra import FinraSource
+            from radar.sources.sec_edgar import SecEdgarSource
+            from radar.strategies.money_flow import MoneyFlowModule, prices_loader_from_store
+            try:
+                sec = SecEdgarSource(self.s.secrets.sec_user_agent, self.s.get("sources.sec_edgar.max_requests_per_second", 8),
+                                     self.s.cache_dir)
+            except SourceError as exc:
+                log.warning("sec_disabled", reason=str(exc))
+                sec = None
+            mods["money_flow"] = MoneyFlowModule(
+                self.s.get("money_flow", {}), self.meta, prices_loader=prices_loader_from_store(self.store),
+                quiver=self.quiver, finra=FinraSource(self.s.cache_dir), sec=sec, massive=self.massive)
         return mods
+
+    def run_money_flow(self, sub: str) -> int:
+        """Corre um sub-sinal do módulo J (com saúde própria: money_flow:<sub>)."""
+        mod = self.modules.get("money_flow")
+        if mod is None or not mod.enabled(sub):
+            return 0
+        if sub == "sched_13d_13g" and mod.sec is None:
+            return 0  # sem SEC_USER_AGENT válido no .env: sub-sinal parado (avisado no arranque)
+        try:
+            signals = mod.run_sub(sub)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"money_flow:{sub}", ok=False, error=str(exc))
+            return 0
+        self.store.record_health(f"money_flow:{sub}", ok=True, rows=len(signals))
+        self.bus.publish(signals)
+        return len(signals)
 
     # ------------------------------------------------------------------ execução
     def run_module(self, name: str) -> int:
+        if name == "money_flow":
+            return sum(self.run_money_flow(sub) for sub in self.modules["money_flow"].SUBS)
         mod = self.modules[name]
         try:
             signals = mod.run()
@@ -183,7 +215,7 @@ class Radar:
         for r in self.store.query("SELECT * FROM source_health").iter_rows(named=True):
             if (r["consecutive_failures"] or 0) >= 3:
                 problems.append(f"❌ {r['source']}: {r['consecutive_failures']} falhas seguidas — {r['last_error']}")
-            elif r["last_nonempty"] and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
+            elif r["last_nonempty"] and not r["source"].startswith("money_flow:") and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
                 problems.append(f"⚠️ {r['source']}: sem dados há mais de {stale_h:.0f}h")
         if problems:
             self.send_system("<b>Saúde das fontes</b>\n" + "\n".join(problems))
@@ -197,6 +229,42 @@ class Radar:
             by.setdefault(s.ticker, []).append(s)
         scores = [score_ticker(t, v, self.scoring, now, self.meta.get(t, {}).get("liquid", True)) for t, v in by.items()]
         return sorted(scores, key=lambda x: x.score, reverse=True)[:n]
+
+    def money_flow_summary(self, hours: int = 24, n: int = 5) -> str:
+        """Secção "Money flow" do resumo pré-abertura: 13D/13G, acumulações, short interest, rotação setorial."""
+        from radar.alerts.formatting import money
+        now = datetime.now(timezone.utc)
+        sigs = self.store.load_signals(since=now - timedelta(hours=hours), until=now, strategy="money_flow")
+        recent_si = self.store.load_signals(since=now - timedelta(days=16), until=now, strategy="money_flow")
+        by = lambda sub, pool=sigs: [s for s in pool if s.sub_type == sub]  # noqa: E731
+
+        def latest(sub: str) -> list[Signal]:  # sub-sinais diários: só a sessão mais recente (cobre fins de semana)
+            pool = by(sub, [s for s in recent_si if s.public_time >= now - timedelta(days=4)])
+            last = max((s.event_time.date() for s in pool), default=None)
+            return [s for s in pool if s.event_time.date() == last]
+        lines = ["<b>💰 Money flow</b>"]
+        d13 = by("sched_13d") + by("sched_13g")
+        lines.append(f"<b>13D/13G novos ({hours}h):</b> " + (", ".join(
+            f"{s.ticker} ({s.meta.get('form')}, {s.meta.get('filer') or '?'})" for s in d13[:n]) or "nenhum"))
+        acc = sorted(latest("volume_accumulation"), key=lambda s: s.meta.get("acc_score", 0), reverse=True)
+        bull = [s for s in acc if s.direction.value == "bull"][:n]
+        bear = [s for s in reversed(acc) if s.direction.value == "bear"][:n]
+        lines.append("<b>Maiores acumulações:</b> " + (", ".join(
+            f"{s.ticker} {s.meta.get('acc_score'):+.0f} (vol {s.meta.get('vol_x')}x)" for s in bull) or "nenhuma"))
+        lines.append("<b>Maiores distribuições:</b> " + (", ".join(
+            f"{s.ticker} {s.meta.get('acc_score'):+.0f}" for s in bear) or "nenhuma"))
+        si = sorted(by("short_interest", recent_si), key=lambda s: abs(s.meta.get("change_pct") or 0), reverse=True)[:n]
+        lines.append("<b>Short interest:</b> " + (", ".join(
+            f"{s.ticker} {s.meta.get('change_pct'):+.0f}% (dtc {s.meta.get('days_to_cover')})" for s in si) or "sem mudanças fortes"))
+        etf = sorted(latest("etf_flows"), key=lambda s: s.meta.get("flow_pct", 0), reverse=True)
+        if etf:
+            lines.append("<b>Rotação setorial (ETFs):</b> " + ", ".join(
+                f"{s.ticker} {s.meta.get('flow_pct', 0) * 100:+.1f}% ({money(s.meta.get('flow_usd'))})" for s in etf[:6]))
+        f13 = sorted(by("f13f"), key=lambda s: abs(s.meta.get("buyers", 0) - s.meta.get("sellers", 0)), reverse=True)
+        if f13:
+            lines.append("<b>13F:</b> " + ", ".join(
+                f"{s.ticker} {s.meta.get('buyers')}↑/{s.meta.get('sellers')}↓" for s in f13[:n]))
+        return "\n".join(lines)
 
     def refresh_prices_recent(self) -> int:
         from radar.core.prices import backfill_prices

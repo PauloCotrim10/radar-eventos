@@ -22,6 +22,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("ingest"); p.add_argument("modules", nargs="*")
     p = sub.add_parser("top"); p.add_argument("--n", type=int, default=10)
     sub.add_parser("test-alert")
+    p = sub.add_parser("moneyflow", help="corre o módulo J e mostra a secção Money flow")
+    p.add_argument("subs", nargs="*"); p.add_argument("--send", action="store_true")
     p = sub.add_parser("rescore"); p.add_argument("--hours", type=float, default=None)
     p.add_argument("--digest", action="store_true", help="uma só mensagem-resumo em vez de alertas individuais")
     sub.add_parser("health")
@@ -42,6 +44,14 @@ def main(argv: list[str] | None = None) -> int:
             m = radar.meta.get(ts.ticker, {})
             print(f"{i:>2}. {ts.ticker:<6} {ts.score:>5.1f} {ts.direction.value:<5} "
                   f"{m.get('cap_bucket') or '-':<6} {ts.components}")
+    elif args.cmd == "moneyflow":
+        mod = radar.modules.get("money_flow")
+        for sub in (args.subs or (list(mod.SUBS) if mod else [])):
+            print(f"money_flow:{sub}: {radar.run_money_flow(sub)} sinais")
+        text = radar.money_flow_summary()
+        print(text)
+        if args.send:
+            radar.send_system(text)
     elif args.cmd == "rescore":
         print(f"{radar.rescore_recent(args.hours, digest=args.digest)} tickers pontuados")
     elif args.cmd == "test-alert":

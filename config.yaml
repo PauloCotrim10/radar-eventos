@@ -67,7 +67,7 @@ strategies:                         # cada módulo liga/desliga sozinho
     enabled: true
     weight: 0.5
     cluster_window_days: 30
-  money_flow:    { enabled: false, weight: 0.8 }   # módulo J — liga depois de B e C
+  money_flow:    { enabled: true,  weight: 0.8 }   # módulo J (parâmetros na secção money_flow abaixo)
   earnings_pead: { enabled: false, weight: 1.0 }
   prediction:    { enabled: false, weight: 0.5 }
   structural:    { enabled: false, weight: 0.7 }
@@ -76,19 +76,19 @@ strategies:                         # cada módulo liga/desliga sozinho
   social:        { enabled: false, weight: 0.3 }
 
 money_flow:                         # módulo J — Signal.strategy="money_flow", Signal.sub_type abaixo
+  # weight de cada sub-sinal multiplica a strength (0–100) dos seus sinais
   sub_signals:
-    sched_13d_13g:                  # gatilho quase em tempo real (SEC EDGAR)
+    sched_13d_13g:                  # gatilho quase em tempo real (SEC EDGAR; precisa de SEC_USER_AGENT)
       enabled: true
       weight: 1.0
-      weight_13g_factor: 0.4        # 13G (passivo) vale 40% de um 13D
-      alert_caps: [small, mid]      # alerta Telegram imediato para 13D novo nestes buckets
+      weight_13g_factor: 0.4        # 13G (passivo) vale 40% de um 13D; emendas (/A) valem metade
+      index_days: 3                 # também lê os índices diários dos últimos N dias (apanha o que o feed perdeu)
     f13f:                           # confirmação, não gatilho (até 45 dias de atraso)
       enabled: true
       weight: 0.5
-      top_fund_percentile: 0.2      # fundos no top 20% de alpha histórico dos 13F
-      min_top_funds_same_quarter: 3
-      use_filing_date: true         # backtest pela data de entrega, nunca pelo fim do trimestre
-    off_exchange:                   # secundário: agregado e ambíguo
+      min_net_funds: 3              # compradores − vendedores no mesmo dia de entregas
+      # ranking de fundos por alpha histórico: precisa de histórico de 13F (a acumular / SEC) — por fazer
+    off_exchange:                   # secundário: agregado e ambíguo (FINRA Reg SHO short volume)
       enabled: true
       weight: 0.3
       zscore_threshold: 2.5
@@ -96,19 +96,21 @@ money_flow:                         # módulo J — Signal.strategy="money_flow"
     volume_accumulation:
       enabled: true
       weight: 0.5
-      volume_multiple: 2.0          # volume > 2x média de 20 dias
+      volume_multiple: 2.0          # gatilho: volume do dia > 2x a média de 20 dias
       avg_window_days: 20
-      max_price_drop_pct: 0.0       # preço estável ou a subir
-      indicators: [obv, cmf, vwap]
+      min_score: 50                 # |score de acumulação| mínimo (0–100) para gerar sinal
       block_trades: false           # Massive Starter não inclui trades individuais (403)
-    short_interest:
+    short_interest:                 # FINRA quinzenal; public_time = liquidação + 12 dias
       enabled: true
       weight: 0.4
       change_threshold_pct: 0.25
+      min_days_to_cover: 2.0
       squeeze_min_days_to_cover: 5
     etf_flows:                      # contexto setorial via variação de ações em circulação
       enabled: true
       weight: 0.2
+      lookback_days: 20
+      min_flow_pct: 0.02
       etfs: [XLK, XLF, XLE, XLV, XLI, XLY, XLP, XLU, XLB, XLRE, XLC, ITA, XAR, SMH, IWM]
     options_flow:                   # precisa de dados pagos — NÃO ativar sem aprovação
       enabled: false
