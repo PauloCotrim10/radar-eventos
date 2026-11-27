@@ -34,10 +34,9 @@ Estado detalhado: `README.md`.
    preço real e do custo de empréstimo.
    **Sinais novos:** PEAD por reação (8-K Item 2.02, sem Finnhub) testado → `pead_up` tem conteúdo (vs aleatório
    +0,80% t 3,1 treino / +0,57% t 1,7 teste) mas coberto −0,02% no teste: não confirma. 13F (`f13f_top`,
-   `f13f_consensus`) implementado e testado, **à espera do fim do backfill** (`remaining_days` do evento
-   `f13f_backfill_step` em `C:\RadarData\logs\radar.log`; 400 páginas/15 min). Depois:
-   `Stop-ScheduledTask RadarEventos; python -m radar.backtest snapshot; Start-ScheduledTask RadarEventos`, e
-   `python -m radar.backtest run` + `tune`. PEAD com surpresa vs estimativas continua à espera da FINNHUB_API_KEY.
+   `f13f_consensus`) testado com o histórico completo (backfill terminou 2026-11-27, 4,2 M compras): melhor que o
+   aleatório nos dois períodos (consensus +0,39% t 3,5 / +0,34% t 2,2) mas coberto vs índice negativo → não confirma.
+   Nada aprovado; 2× SPY não atingido. PEAD com surpresa vs estimativas continua à espera da FINNHUB_API_KEY.
 5. ~~**Dia 4**~~ — feito em 2026-11-27 (README "Dia 4"): resumos 13:30/21:30/domingo, desempenho ao vivo
    (`radar/reports.py`, motor do backtest), export para `<dados>\dashboard` a cada 15 min, dashboard Streamlit
    (`dashboard/app.py`; `streamlit` no extra `dashboard`), paper trading (item 9).

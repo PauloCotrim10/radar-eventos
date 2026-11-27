@@ -186,6 +186,7 @@ money_flow:                         # módulo J — Signal.strategy="money_flow"
       weight: 0.0
 
 scoring:
+  calibration_file: calibration.yaml          # multiplicadores por estratégia:direção (python -m radar.backtest.calibrate)
   confluence_bonus_per_extra_strategy: 0.15   # +15% por estratégia independente extra no mesmo sentido
   confluence_pairs_bonus:                     # bónus extra para combinações específicas
     money_flow+insiders: 0.20

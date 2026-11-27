@@ -25,6 +25,7 @@ class Secrets:
     alpaca_secret: str = ""
     etoro_api_key: str = ""        # eToro Public API Key
     etoro_user_key: str = ""       # eToro User Key criada para o ambiente DEMO (nunca Real)
+    wikimedia_contact: str = ""    # contacto no User-Agent dos pedidos à Wikimedia (política deles); não é segredo
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     finnhub_api_key: str = ""

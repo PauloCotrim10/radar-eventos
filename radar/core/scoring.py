@@ -40,9 +40,24 @@ class ScoringConfig:
     pair_bonus: dict[frozenset, float] = field(default_factory=dict)
     low_liquidity_penalty: float = 0.5
     priority_combos: list[list[tuple[str, str]]] = field(default_factory=list)
+    signal_weights: dict[str, float] = field(default_factory=dict)  # "estratégia:direção" → multiplicador (calibration.yaml)
 
     @classmethod
     def from_settings(cls, raw: dict[str, Any]) -> "ScoringConfig":
+        from pathlib import Path
+
+        import yaml
+
+        from radar.core.config import ROOT
+        cal_file = ROOT / (raw.get("scoring", {}).get("calibration_file") or "calibration.yaml")
+        cal = (yaml.safe_load(Path(cal_file).read_text(encoding="utf-8")) or {}) if Path(cal_file).exists() else {}
+        sw = {str(k): float(v) for k, v in (cal.get("signal_weights") or {}).items()}
+        cfg = cls._from_raw(raw)
+        cfg.signal_weights = sw
+        return cfg
+
+    @classmethod
+    def _from_raw(cls, raw: dict[str, Any]) -> "ScoringConfig":
         sc = raw.get("scoring", {})
         weights = {k: float(v.get("weight", 1.0)) for k, v in raw.get("strategies", {}).items()
                    if v.get("enabled", True)}
@@ -66,6 +81,14 @@ def decay(age_days: float, half_life: float, horizon: int) -> float:
     return math.exp(-math.log(2) * age_days / half_life)
 
 
+def calibration_key(sig: Signal) -> str:
+    """Chave da calibração: estratégia (no money flow, o sub-sinal; 13D e 13G juntos) + direção."""
+    strat = sig.strategy
+    if strat == "money_flow" and sig.sub_type:
+        strat = "money_flow:" + ("sched_13dg" if sig.sub_type in ("sched_13d", "sched_13g") else sig.sub_type)
+    return f"{strat}:{sig.direction.value}"
+
+
 def _matches(sig: Signal, strategy: str, tag: str) -> bool:
     return sig.strategy == strategy and (not tag or tag in (sig.sub_type, sig.event_type))
 
@@ -86,7 +109,7 @@ def score_ticker(ticker: str, signals: list[Signal], cfg: ScoringConfig, now: da
             continue
         # dentro de uma estratégia os sinais sobrepõem-se (cada Form 4 novo traz o cluster todo):
         # fica o mais forte, não a soma, para não contar o mesmo evento várias vezes
-        v = s.signed_strength * d
+        v = s.signed_strength * d * cfg.signal_weights.get(calibration_key(s), 1.0)
         if abs(v) > abs(per_strategy[s.strategy]):
             per_strategy[s.strategy] = v
         used.append(s)

@@ -241,7 +241,7 @@ class Radar:
         out = {}
         if on("wikipedia"):
             out["wikipedia"] = so.WikipediaSource(cache_dir=self.s.cache_dir,
-                                                  contact=(c.get("wikipedia") or {}).get("contact", ""))
+                                                  contact=sec.wikimedia_contact or (c.get("wikipedia") or {}).get("contact", ""))
         if on("hackernews"):
             out["hackernews"] = so.HackerNewsSource()
         if on("mastodon"):

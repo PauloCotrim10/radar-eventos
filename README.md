@@ -112,8 +112,11 @@ empréstimo (1/3/10% ao ano), aleatório comparável por liquidez point-in-time.
   retorno coberto no teste é −0,02% → não confirma e fica longe de 2× SPY. `pead_down` não funciona.
 - **13F** (`signals.f13f_signals`): `f13f_top` (compra com convicção de fundo com peso ≥ 1,5 num ranking refeito
   no início de cada trimestre só com horizontes já terminados) e `f13f_consensus` (3+ fundos no mesmo ticker e
-  trimestre). O snapshot passa a incluir `f13f_buys`. **Ainda sem resultados:** o histórico de 13F está a
-  descarregar dentro do radar; depois correr `snapshot` (tarefa parada), `run` e `tune`.
+  trimestre). O snapshot passa a incluir `f13f_buys` (4,2 M compras, nov/2021 → nov/2026). Resultado: os fundos
+  escolhem ações melhores que o aleatório da mesma liquidez nos dois períodos (`f13f_consensus` +0,39% t 3,5 no
+  treino / +0,34% t 2,2 no teste; `f13f_top` +0,38% t 4,4 / −0,10%), mas o retorno coberto vs índice é negativo
+  (−0,09% a −0,45%) → não confirma. Procura alargada (5 040 variantes) continua a escolher shorts de PEAD em
+  large caps que falham no teste (carteira −24% a −32% vs SPY +23%). **Nada aprovado; objetivo 2× SPY não atingido.**
 
 **1.º resultado (2026-11-27, nov/2021 → nov/2026):** nenhuma estratégia aprovada. A deriva do universo domina: SPY
 +54% vs IWM +21%; uma small cap líquida ao acaso perdeu ~1,2% para o SPY por 20 sessões (líquido de custos), por

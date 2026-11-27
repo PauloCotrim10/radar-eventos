@@ -1,0 +1,96 @@
+# Gerado por `python -m radar.backtest.calibrate` — NÃO editar à mão (volta a gerar depois de cada backtest).
+# 2026-11-27: multiplicador por estratégia:direção = 1 + 0,1 × t (±5), metade se treino/teste discordam,
+# 1 se n < 100. Medida: retorno a 20 sessões vs ação ao acaso da mesma liquidez (backtest 2022–2026).
+evidence:
+  congress:bear:
+    edge_20: 0.00161
+    n: 15375
+    t: 1.27
+    test: 0.00155
+    train: 0.00166
+  congress:bull:
+    edge_20: 0.00089
+    n: 15203
+    t: 0.7
+    test: 0.00043
+    train: 0.0013
+  contracts:bull:
+    edge_20: 0.01343
+    n: 57
+    t: 0.76
+    test: -0.01774
+    train: 0.04354
+  earnings_pead:bear:
+    edge_20: 0.00187
+    n: 7359
+    t: 0.86
+    test: 0.0015
+    train: 0.00215
+  earnings_pead:bull:
+    edge_20: 0.00697
+    n: 8881
+    t: 3.26
+    test: 0.00385
+    train: 0.00931
+  insiders:bull:
+    edge_20: 0.00127
+    n: 16756
+    t: 0.74
+    test: 0.00174
+    train: 0.00101
+  money_flow:f13f_consensus:bull:
+    edge_20: 0.00371
+    n: 57172
+    t: 3.99
+    test: 0.00338
+    train: 0.00395
+  money_flow:f13f_top:bull:
+    edge_20: 0.00179
+    n: 81446
+    t: 2.6
+    test: -0.00099
+    train: 0.00379
+  money_flow:sched_13dg:bull:
+    edge_20: 0.00042
+    n: 73481
+    t: 0.49
+    test: 0.00118
+    train: -0.0001
+  money_flow:volume_accumulation:bear:
+    edge_20: -0.00078
+    n: 27502
+    t: -0.64
+    test: -0.00051
+    train: -0.00094
+  money_flow:volume_accumulation:bull:
+    edge_20: -0.00479
+    n: 36855
+    t: -3.31
+    test: -0.0051
+    train: -0.00459
+  sec_8k:bear:
+    edge_20: 0.00452
+    n: 2524
+    t: 1.07
+    test: 0.0036
+    train: 0.00526
+  sec_8k:bull:
+    edge_20: 0.00104
+    n: 14953
+    t: 0.58
+    test: -0.0027
+    train: 0.00419
+signal_weights:
+  congress:bear: 1.13
+  congress:bull: 1.07
+  contracts:bull: 1.0
+  earnings_pead:bear: 1.09
+  earnings_pead:bull: 1.33
+  insiders:bull: 1.07
+  money_flow:f13f_consensus:bull: 1.4
+  money_flow:f13f_top:bull: 1.13
+  money_flow:sched_13dg:bull: 1.02
+  money_flow:volume_accumulation:bear: 0.94
+  money_flow:volume_accumulation:bull: 0.67
+  sec_8k:bear: 1.11
+  sec_8k:bull: 1.03

@@ -14,6 +14,7 @@ do tipo "cashtag" ($XYZ) em micro/small caps não dão sinal direcional (risco d
 from __future__ import annotations
 
 import math
+import statistics
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def exponential_growth(counts: list[float], params: dict | None = None, min_volu
     s1, _ = _ols(ly[-4:])
     s0, _ = _ols(ly[-8:-4]) if w >= 8 else _ols(ly[:4])
     last3 = sum(recent[-3:]) / 3
-    med = sorted(base)[len(base) // 2] if base else 0.0
+    med = statistics.median(base) if base else 0.0
     ratio = last3 / max(med, 1.0)
     lb = [math.log(c + 1) for c in base]
     mu = sum(lb) / len(lb) if lb else 0.0
