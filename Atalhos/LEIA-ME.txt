@@ -1,0 +1,13 @@
+Atalhos do Radar de Eventos (duplo clique)
+
+1 - Abrir Dashboard        abre o painel no browser (http://localhost:8501). Fechar a janela preta desliga o painel.
+2 - Estado do Radar        resumo: radar a correr?, paper trading, go/no-go, ranking, alertas, social, fontes com erro.
+3 - Reiniciar Radar        pára e volta a arrancar o radar (usar depois de mudar o .env ou a config).
+4 - Parar Radar            pára o radar (pede confirmação). O vigilante volta a ligá-lo; para o manter desligado
+                           desativa a tarefa RadarEventosWatchdog no Agendador de Tarefas.
+5 - Iniciar Radar          arranca o radar se estiver parado.
+6 - Ver Log ao Vivo        mostra o registo do radar em tempo real (Ctrl+C para sair).
+7 - Relatorios e Pasta     abre a pasta reports/ e a pasta de dados (backups, logs, dashboard).
+
+Nada disto abre a base de dados (está sempre em uso pelo radar): o dashboard e o estado leem os ficheiros
+exportados a cada 15 minutos.

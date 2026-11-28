@@ -373,3 +373,18 @@ primeira barreira; a do radar é a segunda.
 
 Robustez: as tarefas falhadas com o PC a dormir/desligado correm ao acordar (tolerância de 6 h; as ordens de paper
 continuam com 5 min), e as recolhas sociais diárias correm sempre 3 min depois de cada arranque.
+
+### Atalhos (duplo clique) — pasta `Atalhos/`
+
+| Ficheiro | Faz |
+|---|---|
+| `1 - Abrir Dashboard.bat` | painel Streamlit em http://localhost:8501 (abre o browser; fechar a janela desliga o painel) |
+| `2 - Estado do Radar.bat` | resumo na consola (`scripts/estado.py`): radar vivo?, paper trading, go/no-go, ranking, alertas, social, fontes com erro |
+| `3 - Reiniciar Radar.bat` | pára e arranca a tarefa RadarEventos (depois de mudar `.env`/config) |
+| `4 - Parar Radar.bat` / `5 - Iniciar Radar.bat` | parar (com confirmação; o vigilante volta a ligá-lo) / arrancar |
+| `6 - Ver Log ao Vivo.bat` | registo em tempo real |
+| `7 - Relatorios e Pasta de Dados.bat` | abre `reports/` e a pasta de dados |
+
+No Ambiente de Trabalho: "Radar - Dashboard", "Radar - Estado" e "Radar - Todos os atalhos". Nenhum atalho abre a base
+DuckDB (está sempre em uso pelo radar): leem os ficheiros exportados a cada 15 min. O Streamlit corre em modo
+headless (`.streamlit/config.toml`) para não ficar parado na pergunta de email da 1.ª vez.
