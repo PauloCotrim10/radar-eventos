@@ -53,9 +53,18 @@ sources:
     gdelt: { enabled: true }        # volume de notícias; limite 1 pedido / 5 s por IP (o radar usa 1 / 30 s)
     bluesky: { enabled: true }      # precisa de BSKY_HANDLE + BSKY_APP_PASSWORD
     youtube: { enabled: true }      # precisa de YOUTUBE_API_KEY (grátis, 10 000 unidades/dia)
-    x: { enabled: false }           # PAGO — precisa de aprovação, teto de gastos e X_BEARER_TOKEN
+    x:                              # PAGO (aprovado 28/11/2026): só corre com X_BEARER_TOKEN no .env
+      enabled: true
+      monthly_cap_usd: 25           # teto do radar; pôr o mesmo "Spending limit" na consola do X
+      price_per_request: 0.005      # GET /2/tweets/counts/recent (docs.x.com, pay-per-use)
     instagram: { enabled: true }    # precisa de IG_ACCESS_TOKEN + IG_USER_ID (conta Business); máx. 30 hashtags/7 dias
-    tiktok: { enabled: false }      # sem API comercial; só via fornecedor pago (ex.: Apify) com aprovação
+    tiktok:                         # PAGO via Apify (aprovado 28/11/2026): só corre com APIFY_TOKEN no .env
+      enabled: true
+      monthly_cap_usd: 25           # teto do radar; pôr o mesmo "Monthly usage limit" no Apify
+      actor: clockworks~tiktok-scraper
+      price_per_result: 0.004       # estimativa por cima (preço base ~$1,70/1000 + filtro de data cobrado)
+      start_cost: 0.01              # custo fixo estimado por corrida
+      results_per_tag: 30           # baixa sozinho se a mesada diária não chegar
     facebook: { enabled: false }    # sem API pública de pesquisa de posts (CrowdTangle terminou em 2024)
   finra:                            # short volume diário + short interest quinzenal (grátis)
     enabled: false

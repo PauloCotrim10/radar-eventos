@@ -32,6 +32,7 @@ class Secrets:
     sec_user_agent: str = ""
     youtube_api_key: str = ""
     x_bearer_token: str = ""       # X API (paga) — só com aprovação e teto de gastos
+    apify_token: str = ""          # Apify (TikTok, pago) — teto em sources.social.tiktok.monthly_cap_usd
     bsky_handle: str = ""          # Bluesky: conta + app password (a pesquisa passou a exigir login)
     bsky_app_password: str = ""
     ig_access_token: str = ""      # Instagram Graph API (conta Business/Creator)

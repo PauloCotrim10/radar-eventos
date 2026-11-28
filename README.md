@@ -21,7 +21,7 @@ Especificação completa: [radar-de-eventos-prompt-v2.md](radar-de-eventos-promp
 | Scheduler 24/7 (tarefa agendada `RadarEventos`) | ✅ a correr desde 2026-11-26 22:24 |
 | Módulo J (money flow) | ✅ 2026-11-26 — 1.ª corrida: 13F 1 072, off-exchange 73, acumulação 26, short interest 127, ETFs 8 sinais. 13D/13G ligado em 2026-11-27 (164 sinais na 1.ª corrida). |
 | Ranking de fundos 13F por alpha | ✅ código + testes (2026-11-27); histórico a descarregar em segundo plano (~10 h), 1.º ranking útil às 02:30 depois de acabar |
-| **Dias 8–34** | ⏳ Automático: recalibração ao vivo e estado go / no-go aos domingos, decisão final a 2026-12-29. Bloqueado no utilizador: chaves Demo do eToro (paper), FINNHUB_API_KEY (PEAD com estimativas). X/TikTok: decidido não ligar por agora (rever após 29/12) |
+| **Dias 8–34** | ⏳ Automático: recalibração ao vivo e estado go / no-go aos domingos, decisão final a 2026-12-29. Bloqueado no utilizador: chaves Demo do eToro (paper), FINNHUB_API_KEY (PEAD com estimativas). X/TikTok: aprovados com teto de $25/mês cada; à espera de X_BEARER_TOKEN e APIFY_TOKEN |
 | **Dias 6–7** (2026-11-27) | ✅ Backtest social com a Wikipedia (não confirma no teste), calibração dos pesos por estratégia:direção (5 sorteios), sinais 13F validados ao vivo. 122 testes |
 | **Dia 5** (2026-11-27) | ✅ Robustez (heartbeat, backup diário, logs rotativos, limpeza de cache, avisos de jobs; vigilante externo opcional) e módulos D (App Store, patentes), F (recompras, spin-offs) e H (notas manuais, watchlist). 113 testes |
 | **Dia 4** (2026-11-27) | ✅ Resumos pré-abertura/pós-fecho/semanal no Telegram, desempenho ao vivo dos sinais, dashboard Streamlit (8 separadores), paper trading do short de gaps (eToro demo, à espera das chaves). 103 testes |
@@ -63,7 +63,7 @@ Unregister-ScheduledTask -TaskName RadarEventos -Confirm:$false      # remover
 | 7 | F. Eventos estruturais | SEC, anúncios S&P/Russell |
 | 8 | D. Dados alternativos | Wikipedia, Google Trends, GDELT, App Store RSS, patentes (Quiver) |
 | 9 | H. Watchlist do setor + notas manuais | — |
-| 10 | A. Social alpha | YouTube, Bluesky, Mastodon, HN; X/TikTok só com aprovação |
+| 10 | A. Social alpha | YouTube, Bluesky, Mastodon, HN; X/TikTok pagos com teto mensal |
 
 ### Dia 2 — tempo quase real
 
@@ -140,8 +140,8 @@ Deteta **crescimento exponencial** do volume de menções de marcas/produtos lig
 | Bluesky | ⏳ precisa de `BSKY_HANDLE` + `BSKY_APP_PASSWORD` | a pesquisa pública passou a exigir login |
 | YouTube | ⏳ precisa de `YOUTUBE_API_KEY` | grátis, 10 000 unidades/dia (100 por pesquisa) |
 | Instagram | ⏳ precisa de `IG_ACCESS_TOKEN` + `IG_USER_ID` | Graph API com conta Business; máx. 30 hashtags / 7 dias |
-| X | ❌ desligado | **pago** — só com aprovação, teto de gastos e `X_BEARER_TOKEN` (`/2/tweets/counts/recent`: 7 dias por hora num pedido) |
-| TikTok | ❌ | sem API comercial; só via fornecedor pago (ex.: Apify), com aprovação |
+| X | ⏳ falta chave | **pago** ($0,005 por pedido a `/2/tweets/counts/recent`: 7 dias por hora num pedido); 4×/dia ≈ $15/mês; teto $25/mês (`X_BEARER_TOKEN`) |
+| TikTok | ⏳ falta chave | **pago** via Apify (`clockworks~tiktok-scraper`, vídeos dos últimos 2 dias por hashtag); 1×/dia; teto $25/mês (`APIFY_TOKEN`). Contagem limitada por hashtag (mínimo, não total) |
 | Facebook | ❌ | sem API pública de pesquisa de posts desde o fim do CrowdTangle (2024) |
 
 **Detetor** (função pura `exponential_growth`): janela de 7 dias vs base de 28 dias; declive de ln(contagem),
@@ -295,7 +295,7 @@ num mês são tratadas como desdobramentos, não fluxos.
 - **Dia 3:** backtest de insiders, contratos, Congresso, PEAD e **cada sub-sinal de money flow e combinações**.
 - **Dia 4:** resumos diários, dashboard, arranque do paper trading.
 - **Dia 5:** robustez, módulos D, F e H.
-- **Dias 6–15:** social; X/TikTok só com aprovação.
+- **Dias 6–15:** social; X/TikTok pagos com teto mensal de $25 cada (radar/core/budget.py).
 - **Dias 4–34:** paper trading; go / no-go ao dia ~34.
 
 ## Estrutura
@@ -345,3 +345,12 @@ Copy-Item .env.example .env   # e preencher as chaves
 
 A venv e os dados (`RADAR_DATA_DIR`) ficam fora do OneDrive: executáveis dentro da pasta sincronizada
 são bloqueados neste PC e o DuckDB não combina com sincronização.
+
+### Fontes pagas e teto de gastos
+
+`radar/core/budget.py` regista cada pedido pago na tabela `api_spend` (custo estimado; no Apify usa também o uso
+mensal que o próprio Apify reporta). Antes de cada pedido verifica o teto do mês civil (UTC) definido em
+`config.yaml` (`sources.social.x.monthly_cap_usd`, `sources.social.tiktok.monthly_cap_usd`). Avisa no Telegram a 80%
+e a 100%; a 100% a fonte pára até dia 1. O TikTok reparte o que resta do mês pelos dias que faltam, por isso nunca
+gasta o mês todo de uma vez. Pôr o **mesmo teto nas consolas** (X: Spending limit; Apify: Monthly usage limit) — é a
+primeira barreira; a do radar é a segunda.

@@ -178,11 +178,17 @@ def collect(store, sources: dict, keywords: list[dict], now: datetime | None = N
                     frames.append(src.hourly(kw, query, since))
                 elif name == "x":
                     frames.append(src.hourly(kw, query))
+                elif name == "tiktok" and k.get("tags"):
+                    frames.append(src.hourly(kw, k["tags"], days=2))
                 elif name == "youtube":
                     start = (prev.date() + timedelta(days=1)) if prev else today - timedelta(days=14)
                     for i in range((today - start).days):
                         frames.append(src.daily_count(kw, query, start + timedelta(days=i)))
             except Exception as exc:  # noqa: BLE001 — uma palavra-chave/fonte com erro não pára as outras
+                if getattr(exc, "status", None) == "BUDGET":  # teto de gastos: parar esta fonte paga já
+                    res[f"{name}_budget_stop"] = 1
+                    log.warning("social_budget_stop", source=name, keyword=kw)
+                    break
                 errors += 1
                 log.warning("social_collect_failed", source=name, keyword=kw, error=str(exc)[:160])
         frames = [f for f in frames if not f.is_empty()]

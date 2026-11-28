@@ -229,14 +229,27 @@ class XSource(HttpSource):
     """X API v2 — /2/tweets/counts/recent: contagens horárias dos últimos 7 dias num só pedido. Paga."""
     name = "x"
 
+    PRICE_PER_REQUEST = 0.005  # docs.x.com/x-api/getting-started/pricing — "Counts: Recent", por pedido (nov/2026)
+
     def __init__(self, bearer: str, per_minute: float = 10, cache_dir: Path | None = None,
-                 client: httpx.Client | None = None):
+                 client: httpx.Client | None = None, guard=None, price_per_request: float | None = None):
+        # max_retries=1: cada nova tentativa pode ser cobrada
         super().__init__("https://api.x.com/2", {"Authorization": f"Bearer {bearer}", "User-Agent": UA},
-                         per_minute, cache_dir, client=client)
+                         per_minute, cache_dir, max_retries=1, client=client)
+        self.guard = guard
+        self.price = self.PRICE_PER_REQUEST if price_per_request is None else float(price_per_request)
 
     def hourly(self, keyword: str, query: str) -> pl.DataFrame:
-        js = self.get_json("/tweets/counts/recent", {"query": f"({query}) -is:retweet lang:en", "granularity": "hour"},
-                           ttl=0)
+        q = f"({query}) -is:retweet lang:en"
+        if len(q) > 512:  # limite de pay-per-use
+            raise SourceError(self.name, "QUERY", f"consulta com {len(q)} caracteres (máx. 512)")
+        if self.guard is not None:
+            self.guard.check(self.price)
+        try:
+            js = self.get_json("/tweets/counts/recent", {"query": q, "granularity": "hour"}, ttl=0)
+        finally:  # um pedido que chegou ao X conta como gasto mesmo se a resposta falhar
+            if self.guard is not None:
+                self.guard.record(self.price, 1, keyword)
         rows = [{"source": self.name, "keyword": keyword, "granularity": "hour", "count": float(d["tweet_count"]),
                  "ts": datetime.fromisoformat(d["start"].replace("Z", "+00:00"))} for d in (js or {}).get("data") or []]
         return counts_df(rows)
@@ -278,3 +291,83 @@ class InstagramSource(HttpSource):
             count=pl.len().cast(pl.Float64))
         return g.with_columns(source=pl.lit(self.name), keyword=pl.lit(keyword), granularity=pl.lit("hour"),
                               authors=pl.lit(None, pl.Float64)).select(list(COUNT_SCHEMA)).cast(COUNT_SCHEMA)
+
+
+class ApifyTikTokSource:
+    """TikTok via Apify (actor clockworks~tiktok-scraper, pago por resultado/evento) — vídeos recentes por hashtag.
+
+    Uma corrida síncrona por palavra-chave (todas as suas hashtags), só vídeos dos últimos `days` dias, sem
+    descarregar vídeos. Cada corrida leva `maxTotalChargeUsd` (teto do próprio Apify) e passa pelo SpendGuard.
+    O nº de vídeos por hashtag é limitado (`results_per_tag`): quando a contagem bate no limite é um mínimo,
+    não o total — o detetor vê crescimento a partir de bases pequenas, não volume absoluto de hashtags enormes.
+    """
+    name = "tiktok"
+    BASE = "https://api.apify.com/v2"
+
+    def __init__(self, token: str, actor: str = "clockworks~tiktok-scraper", guard=None,
+                 price_per_result: float = 0.004, start_cost: float = 0.01, results_per_tag: int = 30,
+                 client: httpx.Client | None = None, timeout_s: int = 240):
+        if not token:
+            raise SourceError(self.name, "AUTH", "falta APIFY_TOKEN")
+        self.actor, self.guard = actor, guard
+        self.price, self.start_cost, self.per_tag, self.timeout_s = price_per_result, start_cost, results_per_tag, timeout_s
+        self.client = client or httpx.Client(timeout=timeout_s + 60)
+        self.client.headers.update({"Authorization": f"Bearer {token}", "User-Agent": UA})
+
+    def month_usage_usd(self) -> float | None:
+        """Gasto do ciclo mensal reportado pelo Apify (GET /users/me/limits → current.monthlyUsageUsd)."""
+        r = self.client.get(f"{self.BASE}/users/me/limits")
+        if r.status_code >= 400:
+            raise SourceError(self.name, r.status_code, r.text[:200])
+        return ((r.json().get("data") or {}).get("current") or {}).get("monthlyUsageUsd")
+
+    def run_cap(self, n_tags: int) -> tuple[int, float]:
+        """(vídeos por hashtag, teto em USD desta corrida), sem passar a mesada diária do guarda."""
+        per_tag, cost = self.per_tag, self.start_cost + self.per_tag * n_tags * self.price
+        if self.guard is not None:
+            allow = self.guard.daily_allowance() / max(1, getattr(self, "runs_per_day", 1))
+            if cost > allow:
+                per_tag = int((allow - self.start_cost) / max(1e-9, n_tags * self.price))
+                cost = self.start_cost + per_tag * n_tags * self.price
+        return per_tag, round(cost, 4)
+
+    def hourly(self, keyword: str, tags: list[str], days: int = 2) -> pl.DataFrame:
+        tags = [t.lstrip("#") for t in tags if t]
+        if not tags:
+            return counts_df([])
+        per_tag, cap = self.run_cap(len(tags))
+        if per_tag < 1:
+            raise SourceError(self.name, "BUDGET", "mesada diária esgotada")
+        if self.guard is not None:
+            self.guard.check(cap)
+        body = {"hashtags": tags, "resultsPerPage": per_tag, "oldestPostDateUnified": str(days),
+                "shouldDownloadVideos": False, "shouldDownloadCovers": False, "shouldDownloadSubtitles": False,
+                "shouldDownloadSlideshowImages": False, "proxyCountryCode": "None"}
+        params = {"maxTotalChargeUsd": cap, "maxItems": per_tag * len(tags), "timeout": self.timeout_s}
+        items: list = []
+        try:
+            r = self.client.post(f"{self.BASE}/acts/{self.actor}/run-sync-get-dataset-items", params=params, json=body)
+            if r.status_code >= 400:
+                raise SourceError(self.name, r.status_code, r.text[:200])
+            items = r.json() or []
+        finally:  # o teto da corrida conta como gasto (estimativa por cima); ajusta-se pelos itens se vierem
+            if self.guard is not None:
+                got = [i for i in items if isinstance(i, dict) and not i.get("errorCode")]
+                cost = min(cap, self.start_cost + len(got) * self.price) if items else cap
+                self.guard.record(cost, len(got), keyword)
+        posts = []
+        for it in items:
+            if not isinstance(it, dict) or it.get("errorCode"):
+                continue
+            t = it.get("createTimeISO")
+            ts = (datetime.fromisoformat(t.replace("Z", "+00:00")) if t else
+                  datetime.fromtimestamp(int(it["createTime"]), tz=timezone.utc) if it.get("createTime") else None)
+            if ts is not None:
+                posts.append({"id": str(it.get("id") or ""), "t": ts,
+                              "author": ((it.get("authorMeta") or {}).get("name") or "")})
+        if not posts:
+            return counts_df([])
+        g =(pl.DataFrame(posts).unique("id").with_columns(ts=pl.col("t").dt.truncate("1h"))
+             .group_by("ts").agg(count=pl.len().cast(pl.Float64), authors=pl.col("author").n_unique().cast(pl.Float64)))
+        return g.with_columns(source=pl.lit(self.name), keyword=pl.lit(keyword),
+                              granularity=pl.lit("hour")).select(list(COUNT_SCHEMA)).cast(COUNT_SCHEMA)

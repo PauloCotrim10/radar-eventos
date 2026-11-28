@@ -53,10 +53,14 @@ def build_scheduler(radar) -> BlockingScheduler:
             sched.add_job(radar.f13f_rank, CronTrigger(hour=2, minute=30), id="money_flow:fund_ranking")
     if "social" in radar.modules:
         # incrementais (Mastodon/Bluesky/X/Instagram) de hora a hora; diárias (Wikipedia/HN/GDELT/YouTube) às 06:10
-        sched.add_job(radar.collect_social, IntervalTrigger(hours=1), args=[["mastodon", "bluesky", "x", "instagram"]],
+        sched.add_job(radar.collect_social, IntervalTrigger(hours=1), args=[["mastodon", "bluesky", "instagram"]],
                       id="social:hourly")
         sched.add_job(radar.collect_social, CronTrigger(hour=6, minute=10),
                       args=[["wikipedia", "hackernews", "gdelt", "youtube"]], id="social:daily")
+        # pagas: X 4×/dia (cada pedido traz 7 dias hora a hora; 25 palavras × 4 × 31 × $0,005 ≈ $15/mês);
+        # TikTok 1×/dia (Apify). Ambas com teto mensal em config (radar/core/budget.py).
+        sched.add_job(radar.collect_social, CronTrigger(hour="0,6,12,18", minute=40), args=[["x"]], id="social:x")
+        sched.add_job(radar.collect_social, CronTrigger(hour=5, minute=20), args=[["tiktok"]], id="social:tiktok")
     if radar.paper_cfg().get("enabled") and radar.paper_broker is not None:
         ny = "America/New_York"  # horário de NY (as mudanças de hora nos EUA e na UE não coincidem)
         sched.add_job(radar.paper_watchlist, CronTrigger(day_of_week="mon-fri", hour=19, minute=30, timezone=ny),

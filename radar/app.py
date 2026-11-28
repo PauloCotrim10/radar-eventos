@@ -284,10 +284,28 @@ class Radar:
         if on("youtube") and sec.youtube_api_key:
             out["youtube"] = so.YouTubeSource(sec.youtube_api_key, cache_dir=self.s.cache_dir)
         if on("x") and sec.x_bearer_token:
-            out["x"] = so.XSource(sec.x_bearer_token)
+            xc = c.get("x") or {}
+            out["x"] = so.XSource(sec.x_bearer_token, guard=self.spend_guard("x", xc),
+                                  price_per_request=xc.get("price_per_request"))
+        if on("tiktok") and sec.apify_token:
+            tc = c.get("tiktok") or {}
+            src = so.ApifyTikTokSource(sec.apify_token, actor=tc.get("actor", "clockworks~tiktok-scraper"),
+                                       price_per_result=float(tc.get("price_per_result", 0.004)),
+                                       start_cost=float(tc.get("start_cost", 0.01)),
+                                       results_per_tag=int(tc.get("results_per_tag", 30)))
+            src.guard = self.spend_guard("tiktok", tc, external=src.month_usage_usd)
+            mod = self.modules.get("social")
+            src.runs_per_day = max(1, sum(1 for k in (mod.keywords if mod else []) if k.get("tags")))
+            out["tiktok"] = src
         if on("instagram") and sec.ig_access_token and sec.ig_user_id:
             out["instagram"] = so.InstagramSource(sec.ig_access_token, sec.ig_user_id)
         return out
+
+    def spend_guard(self, source: str, cfg: dict, external=None):
+        """Teto mensal (USD) de uma fonte paga; sem `monthly_cap_usd` na config o teto é 0 (nada é pedido)."""
+        from radar.core.budget import SpendGuard
+        return SpendGuard(self.store, source, float(cfg.get("monthly_cap_usd", 0)), notify=self.send_system,
+                          external=external)
 
     def collect_social(self, only: list[str] | None = None) -> dict:
         """Recolhe contagens das fontes sociais e corre o módulo A (deteção de crescimento exponencial)."""
@@ -303,7 +321,7 @@ class Radar:
             self.store.record_health("social:collect", ok=False, error=str(exc))
             log.error("social_collect_failed", error=str(exc)[:300])
             return {}
-        self.store.record_health("social:collect", ok=True, rows=sum(v for k, v in res.items() if not k.endswith("_errors")))
+        self.store.record_health("social:collect", ok=True, rows=sum(v for k, v in res.items() if not k.endswith(("_errors", "_budget_stop"))))
         res["signals"] = self.run_module("social")
         return res
 

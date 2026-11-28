@@ -167,6 +167,15 @@ CREATE TABLE IF NOT EXISTS paper_trades (
     note VARCHAR,
     updated_at TIMESTAMPTZ
 );
+-- gastos de fontes pagas (radar/core/budget.py): kind 'call' = pedido pago; 'warn80'/'cap' = avisos do mês
+CREATE TABLE IF NOT EXISTS api_spend (
+    source VARCHAR,
+    ts TIMESTAMPTZ,
+    kind VARCHAR,
+    cost_usd DOUBLE,
+    units DOUBLE,
+    note VARCHAR
+);
 -- módulo A (social): contagens de menções por fonte, palavra-chave e período (hora ou dia)
 CREATE TABLE IF NOT EXISTS social_counts (
     source VARCHAR,
