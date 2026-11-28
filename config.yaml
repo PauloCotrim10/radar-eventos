@@ -226,7 +226,7 @@ maintenance:                        # Dia 5 — robustez
 
 paper_trading:
   short_fade:                       # candidato do backtest (reports/short_fade_*.md) — SÓ simulação
-    enabled: true
+    enabled: true                   # chave do eToro confirmada como Demo pelo utilizador (2026-11-28)
     broker: etoro                   # etoro (DEMO: ETORO_API_KEY + ETORO_USER_KEY de ambiente Demo) | alpaca (PAPER)
     min_gap: 0.10                   # abertura ≥ +10% face ao fecho anterior (preço às 9:31 NY)
     min_vol_x: 3.0                  # volume da véspera ≥ 3× a média de 20 sessões
