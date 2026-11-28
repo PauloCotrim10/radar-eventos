@@ -62,10 +62,18 @@ def test_watchlist_and_entry_selection():
     assert sf.add_sessions(date(2026, 11, 27), 5) == date(2026, 12, 4)
 
 
-def _watch(store):
+def _watch(store, signal_date=date(2026, 11, 27)):  # sexta antes da segunda TODAY (26/11 é feriado)
     store.upsert_df("paper_watchlist", pl.DataFrame([{"strategy": "short_fade", "ticker": "SPIKE",
-                                                      "signal_date": TODAY - timedelta(days=3), "prev_close": 10.0,
+                                                      "signal_date": signal_date, "prev_close": 10.0,
                                                       "vol_x": 5.0, "adv20": 1e7}]))
+
+
+def test_stale_watchlist_blocks_entries(store):
+    assert sf.previous_session(date(2026, 11, 30)) == date(2026, 11, 27)
+    assert sf.previous_session(date(2026, 11, 27)) == date(2026, 11, 25)  # salta o Thanksgiving
+    _watch(store, signal_date=date(2026, 11, 25))  # lista de quarta: velha para segunda
+    a = FakeAlpaca()
+    assert sf.enter(store, AlpacaBroker(a), now=OPEN_NOW) == [] and not a.orders
 
 
 # ------------------------------------------------------------------------------------------ eToro DEMO (HTTP simulado)

@@ -32,6 +32,15 @@ TRADE_SCHEMA = {"trade_id": pl.Utf8, "strategy": pl.Utf8, "broker": pl.Utf8, "ti
                 "updated_at": pl.Datetime("us", "UTC")}
 
 
+def previous_session(d: date) -> date:
+    """Sessão da NYSE imediatamente anterior a d (dias úteis, sem feriados da bolsa)."""
+    from radar.paper.brokers import NYSE_HOLIDAYS
+    out = d - timedelta(days=1)
+    while out.weekday() >= 5 or out in NYSE_HOLIDAYS:
+        out -= timedelta(days=1)
+    return out
+
+
 def add_sessions(d: date, n: int) -> date:
     """d + n dias úteis (feriados: a saída fica para o dia útil seguinte em que o mercado abre)."""
     out = d
@@ -122,6 +131,14 @@ def enter(store, broker, params: dict | None = None, now: datetime | None = None
         return []
     today = _ny_today(now)
     watch = store.query("SELECT * FROM paper_watchlist WHERE strategy = ?", [STRATEGY])
+    if not watch.is_empty():
+        expected = previous_session(today)
+        sig_day = watch["signal_date"].max()
+        if sig_day != expected:
+            # lista feita sobre uma sessão antiga (ex.: a atualização de preços falhou): o gap seria medido contra
+            # um fecho velho → não entra
+            log.warning("short_fade_stale_watchlist", signal_date=str(sig_day), expected=str(expected))
+            return []
     held = set(store.query("SELECT ticker FROM paper_trades WHERE strategy = ? AND status IN ('open', 'closing')",
                            [STRATEGY])["ticker"].to_list())
     if not watch.is_empty():
