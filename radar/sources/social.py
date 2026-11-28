@@ -131,7 +131,7 @@ class MastodonSource(HttpSource):
                 t = datetime.fromisoformat(p["created_at"].replace("Z", "+00:00"))
                 if t < since:
                     return out
-                out.append({"t": t, "author": (p.get("account") or {}).get("acct")})
+                out.append({"t": t, "author": (p.get("account") or {}).get("acct"), "uri": p.get("uri") or p.get("url")})
             params = {"limit": 40, "max_id": page[-1]["id"]}
         return out
 
@@ -143,6 +143,68 @@ class MastodonSource(HttpSource):
         g = df.group_by("ts").agg(count=pl.len().cast(pl.Float64), authors=pl.col("author").n_unique().cast(pl.Float64))
         return g.with_columns(source=pl.lit(self.name), keyword=pl.lit(keyword), granularity=pl.lit("hour")).select(
             list(COUNT_SCHEMA)).cast(COUNT_SCHEMA)
+
+
+class MultiMastodonSource:
+    """Várias instâncias Mastodon: junta as timelines de hashtag e remove repetidos (o mesmo post federado aparece
+    em várias instâncias com o mesmo `uri`). Autores contam pelo acct completo."""
+    name = "mastodon"
+
+    def __init__(self, instances: list[str], **kw):
+        self.sources = [MastodonSource(i, **kw) for i in instances]
+
+    def hourly(self, keyword: str, tag: str, since: datetime) -> pl.DataFrame:
+        posts, seen = [], set()
+        for src in self.sources:
+            try:
+                got = src.tag_posts(tag, since)
+            except Exception:  # noqa: BLE001 — uma instância em baixo não pára as outras
+                continue
+            host = src.base_url.split("//", 1)[-1]
+            for p in got:
+                key = p.get("uri") or (p["t"], p.get("author"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                a = p.get("author") or ""
+                posts.append({"t": p["t"], "author": a if "@" in a else f"{a}@{host}"})
+        if not posts:
+            return counts_df([])
+        df = pl.DataFrame(posts).with_columns(ts=pl.col("t").dt.truncate("1h"))
+        g = df.group_by("ts").agg(count=pl.len().cast(pl.Float64), authors=pl.col("author").n_unique().cast(pl.Float64))
+        return g.with_columns(source=pl.lit(self.name), keyword=pl.lit(keyword), granularity=pl.lit("hour")).select(
+            list(COUNT_SCHEMA)).cast(COUNT_SCHEMA)
+
+
+# =============================================================================== Google News (RSS)
+class GoogleNewsSource(HttpSource):
+    """Google News RSS (grátis, sem chave): artigos dos últimos dias para uma consulta → contagem diária.
+    O feed traz no máx. ~100 artigos: para marcas muito faladas a contagem satura (é um mínimo)."""
+    name = "gnews"
+
+    def __init__(self, per_minute: float = 6, cache_dir: Path | None = None, client: httpx.Client | None = None):
+        super().__init__("https://news.google.com/rss", {"User-Agent": UA}, per_minute, cache_dir, client=client,
+                         max_retries=1)
+
+    def daily(self, keyword: str, query: str, days: int = 7, today: date | None = None) -> pl.DataFrame:
+        from email.utils import parsedate_to_datetime
+        from xml.etree import ElementTree as ET
+        self.limiter.wait()
+        r = self.client.get(f"{self.base_url}/search", params={"q": f"{query} when:{days}d", "hl": "en-US",
+                                                                "gl": "US", "ceid": "US:en"})
+        if r.status_code >= 400:
+            raise SourceError(self.name, r.status_code, r.text[:200])
+        today = today or datetime.now(timezone.utc).date()
+        per: dict[date, int] = {today - timedelta(days=i): 0 for i in range(1, days)}  # só dias completos
+        for it in ET.fromstring(r.content).iter("item"):
+            pd = it.findtext("pubDate")
+            if not pd:
+                continue
+            d = parsedate_to_datetime(pd).astimezone(timezone.utc).date()
+            if d in per:
+                per[d] += 1
+        return counts_df([{"source": self.name, "keyword": keyword, "granularity": "day", "ts": _utc(d),
+                           "count": float(n)} for d, n in per.items()])
 
 
 # =============================================================================== GDELT

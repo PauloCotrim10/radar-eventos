@@ -90,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         radar.send_system("🟢 <b>Radar de Eventos</b> iniciado: módulos " + ", ".join(radar.modules)
                           + f" a cada {s.get('sources.quiver.poll_minutes', 15)} min.")
         radar.run_all()
+        radar.start_firehose()
         build_scheduler(radar).start()
     return 0
 

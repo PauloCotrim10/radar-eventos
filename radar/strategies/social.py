@@ -176,6 +176,9 @@ def collect(store, sources: dict, keywords: list[dict], now: datetime | None = N
                 elif name == "bluesky":
                     since = max(prev or now - timedelta(days=1), now - timedelta(days=1))
                     frames.append(src.hourly(kw, query, since))
+                elif name == "gnews" and (k.get("news") or k.get("query")):
+                    if prev is None or prev.date() < today - timedelta(days=1):
+                        frames.append(src.daily(kw, k.get("news") or query, days=7, today=today))
                 elif name == "x":
                     frames.append(src.hourly(kw, query))
                 elif name == "tiktok" and k.get("tags"):

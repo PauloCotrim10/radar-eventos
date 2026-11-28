@@ -49,17 +49,23 @@ sources:
   social:                           # módulo A; as pagas/com conta só ligam com credenciais no .env
     wikipedia: { enabled: true, contact: "" }   # visualizações diárias; a Wikimedia pede contacto no User-Agent (sem ele: 429)
     hackernews: { enabled: true }   # Algolia (grátis, histórico)
-    mastodon: { enabled: true, instance: "https://mastodon.social" }
-    gdelt: { enabled: true }        # volume de notícias; limite 1 pedido / 5 s por IP (o radar usa 1 / 30 s)
-    bluesky: { enabled: true }      # precisa de BSKY_HANDLE + BSKY_APP_PASSWORD
-    youtube: { enabled: true }      # precisa de YOUTUBE_API_KEY (grátis, 10 000 unidades/dia)
-    x:                              # PAGO (aprovado 28/11/2026): só corre com X_BEARER_TOKEN no .env
+    mastodon:                       # timelines públicas de hashtag; posts federados repetidos removidos por uri
       enabled: true
+      instances: ["https://mastodon.social", "https://mastodon.online", "https://mas.to"]
+    bluesky_firehose:               # Jetstream: TODOS os posts do Bluesky em tempo real (grátis, sem conta)
+      enabled: true
+      langs: [en]                   # posts sem língua indicada também contam
+    gnews: { enabled: true }        # Google News RSS (grátis); máx. ~100 artigos/consulta → satura em marcas grandes
+    gdelt: { enabled: true }        # volume de notícias; limite 1 pedido / 5 s por IP (o radar usa 1 / 30 s)
+    bluesky: { enabled: true }      # pesquisa com login (BSKY_*); ignorada enquanto a firehose estiver ligada
+    youtube: { enabled: true }      # precisa de YOUTUBE_API_KEY (grátis, 10 000 unidades/dia)
+    x:                              # PAGO — 2.ª fase (só depois de retorno positivo no paper trading)
+      enabled: false
       monthly_cap_usd: 25           # teto do radar; pôr o mesmo "Spending limit" na consola do X
       price_per_request: 0.005      # GET /2/tweets/counts/recent (docs.x.com, pay-per-use)
     instagram: { enabled: true }    # precisa de IG_ACCESS_TOKEN + IG_USER_ID (conta Business); máx. 30 hashtags/7 dias
-    tiktok:                         # PAGO via Apify (aprovado 28/11/2026): só corre com APIFY_TOKEN no .env
-      enabled: true
+    tiktok:                         # PAGO via Apify — 2.ª fase (só depois de retorno positivo no paper trading)
+      enabled: false
       monthly_cap_usd: 25           # teto do radar; pôr o mesmo "Monthly usage limit" no Apify
       actor: clockworks~tiktok-scraper
       price_per_result: 0.004       # estimativa por cima (preço base ~$1,70/1000 + filtro de data cobrado)

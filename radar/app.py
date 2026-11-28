@@ -276,10 +276,14 @@ class Radar:
         if on("hackernews"):
             out["hackernews"] = so.HackerNewsSource()
         if on("mastodon"):
-            out["mastodon"] = so.MastodonSource((c.get("mastodon") or {}).get("instance", "https://mastodon.social"))
+            mc = c.get("mastodon") or {}
+            inst = mc.get("instances") or [mc.get("instance", "https://mastodon.social")]
+            out["mastodon"] = so.MultiMastodonSource(inst) if len(inst) > 1 else so.MastodonSource(inst[0])
+        if on("gnews"):
+            out["gnews"] = so.GoogleNewsSource()
         if on("gdelt"):
             out["gdelt"] = so.GdeltSource(cache_dir=self.s.cache_dir)
-        if on("bluesky") and sec.bsky_handle and sec.bsky_app_password:
+        if on("bluesky") and sec.bsky_handle and sec.bsky_app_password and not on("bluesky_firehose"):
             out["bluesky"] = so.BlueskySource(sec.bsky_handle, sec.bsky_app_password)
         if on("youtube") and sec.youtube_api_key:
             out["youtube"] = so.YouTubeSource(sec.youtube_api_key, cache_dir=self.s.cache_dir)
@@ -306,6 +310,18 @@ class Radar:
         from radar.core.budget import SpendGuard
         return SpendGuard(self.store, source, float(cfg.get("monthly_cap_usd", 0)), notify=self.send_system,
                           external=external)
+
+    def start_firehose(self):
+        """Bluesky Jetstream (grátis, sem conta): thread contínua com contagens horárias de todos os posts."""
+        c = (self.s.get("sources.social", {}) or {}).get("bluesky_firehose") or {}
+        mod = self.modules.get("social")
+        if not c.get("enabled") or mod is None:
+            return None
+        from radar.sources.jetstream import JetstreamCollector
+        self.firehose = JetstreamCollector(self.store, mod.keywords, self.s.data_dir / "jetstream_cursor.json",
+                                           langs=tuple(c.get("langs", ["en"])))
+        self.firehose.start()
+        return self.firehose
 
     def collect_social(self, only: list[str] | None = None) -> dict:
         """Recolhe contagens das fontes sociais e corre o módulo A (deteção de crescimento exponencial)."""

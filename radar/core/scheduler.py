@@ -15,7 +15,9 @@ log = get_logger("scheduler")
 
 def build_scheduler(radar) -> BlockingScheduler:
     sched = BlockingScheduler(timezone="Europe/Lisbon",
-                              job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 600})
+                              # PC a dormir/desligado: ao acordar corre 1× o que falhou nas últimas 6 h (coalesce);
+                              # as ordens de paper têm tolerância curta própria (não entrar fora de horas)
+                              job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 6 * 3600})
     minutes = int(radar.s.get("sources.quiver.poll_minutes", 15))
     sec_minutes = float(radar.s.get("sources.sec_edgar.poll_minutes", 2))
     fast = {"sec_8k": sec_minutes, "structural": 60}  # frequência própria (minutos)
@@ -56,7 +58,10 @@ def build_scheduler(radar) -> BlockingScheduler:
         sched.add_job(radar.collect_social, IntervalTrigger(hours=1), args=[["mastodon", "bluesky", "instagram"]],
                       id="social:hourly")
         sched.add_job(radar.collect_social, CronTrigger(hour=6, minute=10),
-                      args=[["wikipedia", "hackernews", "gdelt", "youtube"]], id="social:daily")
+                      args=[["wikipedia", "hackernews", "gdelt", "gnews", "youtube"]], id="social:daily")
+        # arranque: as diárias são incrementais e baratas → correr já (apanha o que falhou com o PC desligado)
+        sched.add_job(radar.collect_social, args=[["wikipedia", "hackernews", "gdelt", "gnews", "youtube"]],
+                      id="social:daily_catchup", next_run_time=datetime.now(sched.timezone) + timedelta(minutes=3))
         # pagas: X 4×/dia (cada pedido traz 7 dias hora a hora; 25 palavras × 4 × 31 × $0,005 ≈ $15/mês);
         # TikTok 1×/dia (Apify). Ambas com teto mensal em config (radar/core/budget.py).
         sched.add_job(radar.collect_social, CronTrigger(hour="0,6,12,18", minute=40), args=[["x"]], id="social:x")
@@ -66,12 +71,12 @@ def build_scheduler(radar) -> BlockingScheduler:
         sched.add_job(radar.paper_watchlist, CronTrigger(day_of_week="mon-fri", hour=19, minute=30, timezone=ny),
                       id="paper:watchlist")       # sempre depois dos preços do dia (23:15 Lisboa = 17:15–18:15 NY)
         sched.add_job(radar.paper_enter, CronTrigger(day_of_week="mon-fri", hour=9, minute=31, timezone=ny),
-                      id="paper:enter")
+                      id="paper:enter", misfire_grace_time=300)
         sched.add_job(radar.paper_exit, CronTrigger(day_of_week="mon-fri", hour=15, minute=45, timezone=ny),
-                      id="paper:exit")            # Alpaca: MOC antes das 15:50; eToro: fecho a mercado
+                      id="paper:exit", misfire_grace_time=300)            # Alpaca: MOC antes das 15:50; eToro: fecho a mercado
         # eToro: a ordem de abertura confirma-se em segundos; reconciliar também a meio do dia apanha stops cedo
         sched.add_job(radar.paper_reconcile, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=5, timezone=ny),
-                      id="paper:reconcile_intraday")
+                      id="paper:reconcile_intraday", misfire_grace_time=300)
         sched.add_job(radar.paper_reconcile, CronTrigger(day_of_week="mon-fri", hour=16, minute=15, timezone=ny),
                       id="paper:reconcile")
     if "altdata" in radar.modules:  # App Store + patentes, uma vez por dia

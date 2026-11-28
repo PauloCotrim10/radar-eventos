@@ -55,13 +55,15 @@ Estado detalhado: `README.md`.
    (`calibration_live.yaml`), estado go / no-go aos domingos 18:10 (`radar/gonogo.py`, com proteção t ≥ 2 no backtest
    recente), decisão final agendada para 2026-12-29 19:00. Estado inicial: nenhuma GO. **Bloqueios do utilizador:**
    chaves Demo do eToro (sem elas o paper do short de gaps não arranca e o go/no-go dele fica com 0 trades),
-   FINNHUB_API_KEY. **X/TikTok (dias 11–15): aprovados em 2026-11-28 com teto de $25/mês cada** — código feito
+   FINNHUB_API_KEY. **X/TikTok (dias 11–15): o utilizador decidiu (28/11) ficar só com fontes gratuitas; pagos = 2.ª fase, depois de
+   retorno positivo no paper trading.** Desligados em config; código pronto
    (`radar/core/budget.py` SpendGuard + tabela `api_spend`; `XSource` 4×/dia; `ApifyTikTokSource` 1×/dia, actor
    clockworks~tiktok-scraper, `maxTotalChargeUsd` por corrida + uso mensal lido do Apify). Avisos no Telegram a 80% e
-   100%; a 100% param até ao mês seguinte. Ficam à espera de X_BEARER_TOKEN e APIFY_TOKEN no .env (o utilizador cria
-   as contas e põe o mesmo teto nas consolas).
+   100%; a 100% param até ao mês seguinte. Gratuitas novas: firehose do Bluesky (Jetstream, `radar/sources/jetstream.py`,
+   thread contínua iniciada em `radar run`), Mastodon em 3 instâncias, Google News RSS. Reddit/Lemmy/Trends testados e
+   rejeitados (README "Fontes gratuitas exploradas").
 6. **Módulo A (social)** — feito em 2026-11-27 (README "A. Social arbitrage"): Wikipedia, HN, Mastodon, GDELT
-   ligados; Bluesky/YouTube/Instagram à espera de credenciais; X/TikTok pagos (aprovados, teto $25/mês cada, à espera de chaves);
+   ligados; Bluesky/YouTube/Instagram à espera de credenciais; firehose do Bluesky + Google News ligados; X/TikTok pagos na 2.ª fase;
    Facebook sem API. Contacto da Wikimedia resolvido (WIKIMEDIA_CONTACT no .env); backtest feito (item 6c).
 7. **Subidas explosivas** (`python -m radar.backtest.explosive`, `reports/explosive_2026-11-27.md`): 0,1% dos dias;
    ~58% têm 8-K antes da abertura (2.02 resultados, 7.01, 8.01, 1.01); insiders/Congresso/13D antes NÃO antecipam
