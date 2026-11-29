@@ -1,0 +1,204 @@
+"""Consolidação contraída → direção pelo ORB → posição com stop móvel de 10% (conta eToro DEMO).
+
+DEMO / VIRTUAL — NÃO É DINHEIRO REAL. Pedido do utilizador (2026-11-29), casos como DV e BOW: "ação em consolidação
+grande bem contraída; entrar após confirmação da direção; usar o ORB para a direção exata; abrir nesse sentido com
+stop alargado; pequenas posições e swing alargado; trailing stop de 10% para iniciar os testes".
+
+1. ARMAR (dias úteis 19:50 NY, depois dos preços do dia): ações ordinárias líquidas (preço ≥ $5, volume médio 20
+   sessões ≥ $5M) com faixa de 20 sessões ≤ 5%, faixa de 60 ≤ 15% e a contrair (faixa 20 ≤ 0,6 × faixa 60, ou presa)
+   → armadas para a sessão seguinte (`consol_armed`).
+   "Preso" (faixa de 60 sessões < 6%): padrão típico de OPA pendente (preço colado ao valor da oferta) — EXCLUÍDO
+   (decisão do utilizador, 2026-11-29; `consol_orb.skip_pinned` em config).
+2. DIREÇÃO (dias úteis, a cada 5 min das 9:40 às 11:00 NY): faixa de abertura = 1.ª barra de 5 min (Massive);
+   cotação eToro acima da máxima → LONG; abaixo da mínima → SHORT (só o 1.º rompimento do dia conta).
+3. POSIÇÃO: CFD 2x, stop MÓVEL (trailing) a 10% do preço de entrada (a eToro arrasta-o), risco 0,5% do capital
+   (margem 2,5%). Sem limite de posições — só a caixa. Uma posição por ticker de cada vez. Sai só pelo stop móvel.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import polars as pl
+
+from radar.core.logging import get_logger
+from radar.paper.brokers import nyse_open
+
+log = get_logger("trading.consol_orb")
+NY = ZoneInfo("America/New_York")
+LEVERAGE, TRAIL_PCT, RISK_PCT, CASH_BUFFER = 2, 0.10, 0.005, 0.02
+MIN_PRICE, MIN_ADV, PINNED_RANGE = 5.0, 5e6, 0.06
+MAX_RANGE20, MAX_RANGE60, CONTRACTION, DEAL_JUMP = 0.05, 0.15, 0.6, 0.25
+ENTRY_UNTIL = time(11, 0)
+LABEL = "eToro DEMO / VIRTUAL"
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS consol_armed (
+    session DATE, ticker VARCHAR, close DOUBLE, range60 DOUBLE, range20 DOUBLE, adv20 DOUBLE, pinned BOOLEAN,
+    created_at TIMESTAMPTZ, PRIMARY KEY (session, ticker)
+);
+CREATE TABLE IF NOT EXISTS consol_trades (
+    trade_id VARCHAR PRIMARY KEY,      -- ticker|sessão
+    ticker VARCHAR, session DATE, direction VARCHAR, orh DOUBLE, orl DOUBLE, pinned BOOLEAN,
+    status VARCHAR,                    -- submitted | open | stopped | rejected
+    instrument_id BIGINT, amount DOUBLE, leverage INTEGER, ref_price DOUBLE, stop_price DOUBLE,
+    entry_order_id VARCHAR, position_id VARCHAR, entry_fill DOUBLE, exit_date DATE, note VARCHAR,
+    updated_at TIMESTAMPTZ
+);
+"""
+
+
+def ensure(store) -> None:
+    store.execute(SCHEMA_SQL)
+
+
+def _upd(store, tid: str, **kw) -> None:
+    kw["updated_at"] = datetime.now(timezone.utc)
+    store.execute(f"UPDATE consol_trades SET {', '.join(f'{k} = ?' for k in kw)} WHERE trade_id = ?", [*kw.values(), tid])
+
+
+# ------------------------------------------------------------------------------------------ 1. armar
+def candidates(daily: pl.DataFrame) -> pl.DataFrame:
+    """Última sessão: consolidação GRANDE e BEM CONTRAÍDA, líquida (medidas absolutas, pré-registadas):
+    faixa das 20 sessões ≤ 5%, faixa das 60 ≤ 15%, e a contrair (faixa 20 ≤ 0,6 × faixa 60) — ou presa (faixa 60 < 6%).
+    `pinned` = faixa 60 < 6%; `likely_deal` = presa depois de um salto (faixa 120 > 25%): assinatura de OPA anunciada."""
+    by = lambda e: e.over("ticker", order_by="date")  # noqa: E731
+    f = daily.with_columns(
+        adv20=by((pl.col("close") * pl.col("volume")).shift(1).rolling_mean(20)),
+        range20=by(pl.col("high").rolling_max(20)) / by(pl.col("low").rolling_min(20)) - 1,
+        range60=by(pl.col("high").rolling_max(60)) / by(pl.col("low").rolling_min(60)) - 1,
+        range120=by(pl.col("high").rolling_max(120)) / by(pl.col("low").rolling_min(120)) - 1)
+    last = f["date"].max()
+    c = f.filter((pl.col("date") == last) & (pl.col("close") >= MIN_PRICE) & (pl.col("adv20") >= MIN_ADV)
+                 & (pl.col("range20") <= MAX_RANGE20) & (pl.col("range60") <= MAX_RANGE60)
+                 & ((pl.col("range20") <= CONTRACTION * pl.col("range60")) | (pl.col("range60") < PINNED_RANGE)))
+    c = c.with_columns(pinned=pl.col("range60") < PINNED_RANGE)
+    c = c.with_columns(likely_deal=pl.col("pinned") & (pl.col("range120").fill_null(0) > DEAL_JUMP))
+    return c.select("ticker", "date", "close", "range20", "range60", "range120", "adv20", "pinned", "likely_deal").sort("range20")
+
+
+def arm(store, cand: pl.DataFrame, session: date, skip_pinned: bool = False) -> pl.DataFrame:
+    ensure(store)
+    c = cand.filter(~pl.col("pinned")) if skip_pinned else cand
+    if c.is_empty():
+        return c
+    rows = c.select("ticker", "close", "range60", "range20", "adv20", "pinned").with_columns(
+        session=pl.lit(session), created_at=pl.lit(datetime.now(timezone.utc)))
+    store.upsert_df("consol_armed", rows)
+    return c
+
+
+# ------------------------------------------------------------------------------------------ 2. direção pelo ORB
+def opening_range(bars5: pl.DataFrame, session: date) -> tuple[float, float] | None:
+    """bars5: ts (NY), high, low — devolve (máxima, mínima) da barra das 9:30 dessa sessão."""
+    b = bars5.filter((pl.col("ts").dt.date() == session) & (pl.col("ts").dt.time() == time(9, 30)))
+    return (float(b["high"][0]), float(b["low"][0])) if b.height else None
+
+
+def direction(price: float, orh: float, orl: float) -> str | None:
+    if price > orh:
+        return "long"
+    if price < orl:
+        return "short"
+    return None
+
+
+def allowed(client, symbols: list[str]) -> dict[str, set[str]]:
+    """{ticker: {"long", "short"}} com CFD 2x permitido."""
+    out: dict[str, set[str]] = {}
+    for s, e in client.eligibility(symbols).items():
+        if not e.get("allowOpenPosition"):
+            continue
+        for lc in e.get("leverageConfigs") or []:
+            if str(lc.get("settlementType", "")).lower() == "cfd" and LEVERAGE in (lc.get("leverageValues") or []):
+                out.setdefault(s, set()).add(str(lc.get("direction", "")).lower())
+    return out
+
+
+def check(store, client, bars5_fn, now: datetime | None = None, notify=None, skip_pinned: bool = False) -> list[dict]:
+    """Uma verificação: para cada ticker armado para hoje e sem posição, procura o 1.º rompimento da faixa de abertura."""
+    now = now or datetime.now(timezone.utc)
+    ensure(store)
+    ny = now.astimezone(NY)
+    if not nyse_open(now) or not (time(9, 35) <= ny.time() <= ENTRY_UNTIL):
+        return []
+    session = ny.date()
+    armed = store.query("SELECT * FROM consol_armed WHERE session = ?" + (" AND NOT pinned" if skip_pinned else ""),
+                        [session])
+    if armed.is_empty():
+        return []
+    busy = set(store.query("SELECT ticker FROM consol_trades WHERE status IN ('submitted', 'open') "
+                           "OR session = ?", [session])["ticker"])
+    armed = armed.filter(~pl.col("ticker").is_in(list(busy)))
+    if armed.is_empty():
+        return []
+    p = client.portfolio()
+    cash = float(p.get("credit") or 0)
+    eq = cash + sum(float(x.get("amount") or 0) for x in p.get("positions") or []) + float(p.get("unrealizedPnL") or 0)
+    ok = allowed(client, armed["ticker"].to_list())
+    out = []
+    for a in armed.iter_rows(named=True):
+        t = a["ticker"]
+        if t not in ok:
+            continue
+        orng = opening_range(bars5_fn(t, session), session)
+        if not orng:
+            continue
+        iid = client.instrument_id(t)
+        q = (client.rates([iid]).get(iid) or {}) if iid else {}
+        px = q.get("lastExecution") or q.get("ask")
+        if not px or str(q.get("date", ""))[:10] != session.isoformat():
+            continue
+        d = direction(float(px), *orng)
+        if d is None or d not in ok[t]:
+            continue
+        amount = round(eq * RISK_PCT / (LEVERAGE * TRAIL_PCT), 2)
+        if amount > cash - CASH_BUFFER * eq:
+            log.info("consol_no_cash", ticker=t)
+            continue
+        fill_ref = float((q.get("ask") or px) if d == "long" else (q.get("bid") or px))
+        stop = round(fill_ref * (1 - TRAIL_PCT) if d == "long" else fill_ref * (1 + TRAIL_PCT), 4)
+        tid = f"{t}|{session}"
+        res = client.open_position(iid, d, amount, LEVERAGE, stop, request_id=tid, trailing=True) or {}
+        oid = res.get("orderId")
+        store.upsert_df("consol_trades", pl.DataFrame([{
+            "trade_id": tid, "ticker": t, "session": session, "direction": d, "orh": orng[0], "orl": orng[1],
+            "pinned": bool(a["pinned"]), "status": "submitted", "instrument_id": iid, "amount": amount,
+            "leverage": LEVERAGE, "ref_price": fill_ref, "stop_price": stop,
+            "entry_order_id": str(oid) if oid else None, "updated_at": datetime.now(timezone.utc)}]))
+        cash -= amount
+        out.append({"ticker": t, "direction": d, "amount": amount, "ref_price": fill_ref, "stop": stop})
+        if notify:
+            warn = "\n⚠️ preço preso há 60 sessões (faixa < 6%) — possível OPA pendente" if a["pinned"] else ""
+            notify(f"{'🟢' if d == 'long' else '🔻'} <b>{LABEL}</b> — {d.upper()} {t} (consolidação + ORB: "
+                   f"{'acima' if d == 'long' else 'abaixo'} de ${orng[0] if d == 'long' else orng[1]:.2f}), 2x: margem "
+                   f"${amount:,.0f} (exposição ${amount * LEVERAGE:,.0f}) @ ~${fill_ref:.2f}, stop móvel 10% "
+                   f"(início ${stop:.2f}).{warn}")
+    return out
+
+
+def reconcile(store, client, notify=None) -> None:
+    ensure(store)
+    for r in store.query("SELECT * FROM consol_trades WHERE status = 'submitted'").iter_rows(named=True):
+        if not r["entry_order_id"]:
+            _upd(store, r["trade_id"], status="rejected", note="ordem sem ID")
+            continue
+        o = client.order_lookup(r["entry_order_id"]) or {}
+        sid = (o.get("status") or {}).get("id")
+        if sid in (3, 5):
+            ex = (o.get("positionExecutions") or [{}])[0]
+            od = ex.get("openingData") or {}
+            _upd(store, r["trade_id"], status="open", position_id=str(ex.get("positionId")),
+                 entry_fill=float(od.get("avgPrice") or 0) or r["ref_price"])
+        elif sid in (4, 7, 8, 10):
+            note = (o.get("status") or {}).get("errorMessage") or "rejeitada"
+            _upd(store, r["trade_id"], status="rejected", note=note)
+            if notify:
+                notify(f"⚠️ <b>{LABEL}</b> — ordem {r['direction'].upper()} {r['ticker']} rejeitada: {note}")
+    positions = {str(p.get("positionID")) for p in (client.portfolio().get("positions") or [])}
+    for r in store.query("SELECT * FROM consol_trades WHERE status = 'open'").iter_rows(named=True):
+        if r["position_id"] and r["position_id"] not in positions:
+            _upd(store, r["trade_id"], status="stopped", exit_date=date.today(), note="saída pelo stop móvel")
+            if notify:
+                notify(f"⚪ <b>{LABEL}</b> — {r['ticker']} ({r['direction']}) fechada pelo stop móvel de 10%.")

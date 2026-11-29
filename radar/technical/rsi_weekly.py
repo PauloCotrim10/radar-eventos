@@ -48,12 +48,13 @@ def liquidity(daily: pl.DataFrame) -> pl.DataFrame:
         adv20=(pl.col("close") * pl.col("volume")).shift(1).rolling_mean(20).over("ticker"))
 
 
-def scan(daily: pl.DataFrame, trading_days: list[date], common: set[str] | None = None) -> pl.DataFrame:
+def scan(daily: pl.DataFrame, trading_days: list[date], common: set[str] | None = None,
+         threshold: float = RSI_MAX) -> pl.DataFrame:
     """Tickers com RSI semanal < 20 na última semana completa, líquidos; ordenados do mais baixo para o mais alto."""
     w = add_rsi(weekly_closes(daily, trading_days))
     last = w["week_end"].max()
     liq = liquidity(daily).filter(pl.col("date") == last).select("ticker", "adv20")
-    c = w.filter((pl.col("week_end") == last) & (pl.col("rsi_w") < RSI_MAX)).join(liq, on="ticker")
+    c = w.filter((pl.col("week_end") == last) & (pl.col("rsi_w") < threshold)).join(liq, on="ticker")
     c = c.filter((pl.col("close") >= MIN_PRICE) & (pl.col("adv20") >= MIN_ADV))
     if common is not None:
         c = c.filter(pl.col("ticker").is_in(list(common)))
@@ -72,17 +73,17 @@ def corporate_action_flag(daily: pl.DataFrame, weeks: int = 26, drop: float = -0
     return r.group_by("ticker").agg(worst_day=pl.col("r").min()).with_columns(suspect=pl.col("worst_day") <= drop)
 
 
-def telegram_text(c: pl.DataFrame, names: dict, week_end) -> str:
-    head = f"📉 <b>RSI semanal &lt; 20</b> — semana até {week_end} (DEMO / VIRTUAL, não é aconselhamento)"
+def telegram_text(c: pl.DataFrame, names: dict, week_end, threshold: float = RSI_MAX) -> str:
+    head = f"📉 <b>RSI semanal &lt; {threshold:g}</b> — semana até {week_end} (DEMO / VIRTUAL, não é aconselhamento)"
     if c.is_empty():
-        return head + "\nNenhum ticker líquido abaixo de 20 esta semana."
+        return head + f"\nNenhum ticker líquido abaixo de {threshold:g} esta semana."
     lines = [head]
-    for r in c.head(15).iter_rows(named=True):
+    for r in c.head(25).iter_rows(named=True):
         warn = " ⚠️ possível cisão/evento corporativo (RSI pode estar falseado)" if r.get("suspect") else ""
         lines.append(f"• <b>{r['ticker']}</b> {names.get(r['ticker'], '')[:30]} — RSI {r['rsi_w']:.1f}, "
-                     f"fecho ${r['close']:.2f}, stop −10% ${r['stop']:.2f}{warn}")
-    lines.append("Regra: long com stop −10% e 2x. Histórico 2022–26: média +2,4%/trade (1x), mediana −10%, "
-                 "68% saem pelo stop; SPY +3,9% nos mesmos períodos.")
+                     f"fecho ${r['close']:.2f}{warn}")
+    lines.append("Armadas 8 semanas: entrada quando a barra de 4h fecha acima da MM11; dobra quando a barra de 8h "
+                 "fecha acima da MM20. 2x, stop −10% por perna, 0,5% de risco por perna.")
     return "\n".join(lines)
 
 

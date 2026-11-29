@@ -400,15 +400,29 @@ headless (`.streamlit/config.toml`) para não ficar parado na pergunta de email 
   19:45 NY, sem enviar ordens; resultados no Telegram e no separador "Shadow (técnico)" do dashboard.
   DEMO / VIRTUAL — NÃO É DINHEIRO REAL. Ordens Demo só com OK explícito (`execution.demo_order_writes`).
 
-### RSI semanal < 20 → long na eToro DEMO (29/11/2026, decisão do utilizador)
+### RSI semanal < 24 → long em 2 pernas na eToro DEMO (29/11/2026, decisões do utilizador)
 
-- Análise: sexta 23:50 e sábado 10:00 (Lisboa) — ações ordinárias com preço ≥ $5 e volume ≥ $10M/dia cujo RSI(14)
-  semanal (semanas completas) está abaixo de 20; alerta no Telegram. Tickers com queda de um dia ≤ −35% nas últimas
-  26 semanas são marcados como possível cisão (a Massive não ajusta cisões) e NÃO são abertos.
-- Execução automática na conta eToro **DEMO** (`rsi_weekly_long.enabled` em config.yaml; `radar/trading/rsi_long.py`):
-  long CFD **2x**, stop **−10%** (stopLossRate na eToro), risco **0,5%** do capital por trade (margem ≈ 2,5%,
-  exposição ≈ 5%), máx. 10 posições, sem reforço; entrada 9:35 NY na sessão seguinte ao sinal, saída quando o RSI
-  semanal volta a ≥ 50 ou ao fim de 26 semanas; alertas no Telegram em cada abertura, stop, rejeição e fecho.
-- Histórico 2022–26 (`radar/technical/rsi_weekly.py`): 285 sinais, média +2,4%/trade a 1x (t 1,5), mediana −10%,
-  68% saem pelo stop, 2026 negativo; SPY +3,9% nos mesmos períodos. Exceção à política geral registada em
-  `config/trading_policy.yaml → exceptions.rsi_weekly_long`.
+Objetivo: muitas posições pequenas que apanhem movimentos muito grandes (semanas, meses, anos).
+- **Armar** (sexta 23:50, sábado 10:00 e a cada arranque do radar): ações ordinárias com preço ≥ $5 e volume ≥ $10M/dia
+  com RSI(14) semanal < 24 numa semana completa ficam armadas 8 semanas (`rsi_armed`). Suspeitas de cisão (queda de um
+  dia ≤ −35% em 26 semanas — a Massive não ajusta cisões) não são armadas. Alerta no Telegram.
+- **Entrar** (perna 1): o fecho de uma barra de **4h** cruza para cima da **MM11**. **Dobrar** (perna 2, igual): o fecho
+  de uma barra de **8h** cruza para cima da **MM20**. Barras de 1 h da Massive com pré/pós-mercado, ancoradas às 4:00 de
+  NY (4h: 4–8–12–16–20; 8h: 4–12–20); só barras completas. Verificações: 9:35, 12:05 e 15:30 de NY.
+- Cada perna: long CFD **2x**, stop **−10%**, risco **0,5%** do capital (margem 2,5%). **Sem limite de posições** — só a
+  caixa disponível (deixa 2%). Sem saída por tempo: correm até ao stop.
+- **Break-even**: quando o preço sobe **+10%** desde a entrada da perna (+20% sobre a margem), o stop passa para o
+  preço de entrada (`PATCH /api/v2/trading/demo/positions/{id}`), verificado de hora a hora.
+- Código: `radar/trading/rsi_long.py`; desligar as ordens: `rsi_weekly_long.enabled: false` em config.yaml.
+
+### Consolidação contraída → direção pelo ORB → stop móvel 10% (29/11/2026, decisão do utilizador)
+
+- **Armar** (dias úteis 19:50 NY e a cada arranque): ações ordinárias com preço ≥ $5 e volume ≥ $5M/dia com faixa de
+  20 sessões ≤ 5%, faixa de 60 ≤ 15% e a contrair (ou presa < 6%). Alerta no Telegram com a lista.
+- **Direção**: na sessão seguinte, das 9:40 às 11:00 NY (a cada 5 min), o 1.º rompimento da faixa da 1.ª barra de 5 min
+  (ORB) decide: acima → LONG, abaixo → SHORT.
+- **Posição**: CFD 2x na eToro DEMO, **stop móvel (trailing) de 10%**, risco 0,5% do capital (margem 2,5%), sem limite
+  de posições (só a caixa), uma por ticker; sai só pelo stop móvel. Código: `radar/trading/consol_orb.py`.
+- ⚠️ Ações "presas" (faixa de 60 sessões < 6%) — e sobretudo as que ficaram presas depois de um salto — são quase
+  sempre **OPAs anunciadas** (preço colado ao valor da oferta): pouco espaço para subir e risco de queda com gap se o
+  negócio falhar. **Excluídas** (decisão do utilizador, 29/11; `consol_orb.skip_pinned: true`).

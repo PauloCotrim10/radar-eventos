@@ -105,6 +105,25 @@ class EtoroDemo:
                 "stopLossRate": round(stop_rate, 4), "stopLossType": "fixed"}
         return self._req("POST", "/api/v2/trading/execution/demo/orders", self.trade_limiter, request_id=request_id, json=body)
 
+    def open_position(self, instrument_id: int, direction: str, amount_usd: float, leverage: int, stop_rate: float,
+                      request_id: str, trailing: bool = False) -> dict:
+        """Long ("buy") ou short ("sellShort") em CFD com stop fixo ou móvel (stopLossType "trailing": a eToro move o
+        stop mantendo a distância inicial). `amount_usd` é a margem; exposição = amount × leverage."""
+        if direction not in ("long", "short") or leverage < 1 or not stop_rate or stop_rate <= 0:
+            raise SourceError("etoro", "ORDER", "direção/alavancagem/stop inválidos")
+        body = {"action": "open", "transaction": "buy" if direction == "long" else "sellShort",
+                "instrumentId": instrument_id, "settlementType": "cfd", "orderType": "mkt", "leverage": int(leverage),
+                "amount": round(amount_usd, 2), "orderCurrency": "usd", "stopLossRate": round(stop_rate, 4),
+                "stopLossType": "trailing" if trailing else "fixed"}
+        return self._req("POST", "/api/v2/trading/execution/demo/orders", self.trade_limiter, request_id=request_id, json=body)
+
+    def update_stop(self, position_id: int | str, stop_rate: float, request_id: str | None = None) -> dict:
+        """Muda o stop de uma posição aberta (docs: PATCH /api/v2/trading/demo/positions/{id}; resposta 202 assíncrona)."""
+        if not stop_rate or stop_rate <= 0:
+            raise SourceError("etoro", "ORDER", "stopLossRate inválido")
+        return self._req("PATCH", f"/api/v2/trading/demo/positions/{int(position_id)}", self.info_limiter,
+                         request_id=request_id, json={"stopLossRate": round(stop_rate, 4), "stopLossType": "fixed"})
+
     def close_position(self, position_id: int, instrument_id: int) -> dict:
         return self._req("POST", f"/api/v1/trading/execution/demo/market-close-orders/positions/{position_id}",
                          self.trade_limiter, json={"InstrumentID": instrument_id, "UnitsToDeduct": None})

@@ -224,11 +224,12 @@ class Radar:
 
     # ------------------------------------------------------------------ RSI semanal < 20 (pedido do utilizador)
     def rsi_weekly_scan(self) -> dict:
-        """Procura ações líquidas com RSI(14) semanal < 20 na última semana completa e avisa no Telegram.
-        Só alerta: a execução na conta Demo depende de decisão do utilizador (radar/technical/rsi_weekly.py)."""
+        """Semanal: ações líquidas com RSI(14) semanal < 24 ficam ARMADAS 8 semanas (entrada pela MM11 de 4h,
+        reforço pela MM20 de 8h — radar/trading/rsi_long.py). Alerta no Telegram."""
         from datetime import date as _date, timedelta as _td
 
         from radar.technical import rsi_weekly as rw
+        from radar.trading import rsi_long
         try:
             since = _date.today() - _td(days=3 * 365)
             cs = self.store.query("SELECT ticker, name FROM tickers WHERE type IN ('CS', 'ADRC')")
@@ -236,7 +237,7 @@ class Radar:
             d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
                                  "AND ticker IN (SELECT unnest(?))", [since, sorted(set(cs["ticker"]) | {"SPY"})])
             days = sorted(d.filter(pl.col("ticker") == "SPY")["date"].to_list())
-            c = rw.scan(d, days, set(cs["ticker"]))
+            c = rw.scan(d, days, set(cs["ticker"]), threshold=rsi_long.ARM_RSI)
             c = c.join(rw.corporate_action_flag(d), on="ticker", how="left").with_columns(pl.col("suspect").fill_null(False))
             week_end = c["week_end"].max() if not c.is_empty() else None
         except Exception as exc:  # noqa: BLE001
@@ -244,16 +245,14 @@ class Radar:
             log.error("rsi_weekly_failed", error=str(exc)[:300])
             return {}
         self.store.record_health("rsi_weekly:scan", ok=True, rows=c.height)
-        txt = rw.telegram_text(c, names, week_end or "última semana")
-        queued = []
+        txt = rw.telegram_text(c, names, week_end or "última semana", threshold=rsi_long.ARM_RSI)
+        armed = []
         if self.rsi_long_cfg().get("enabled") and not c.is_empty():
-            from radar.trading import rsi_long
-            queued = rsi_long.queue(self.store, c)
-            if queued:
-                txt += ("\n➡️ Na conta eToro DEMO, abertura automática (2x, stop −10%, risco 0,5%) na sessão de "
-                        + str(queued[0]["for_open"]) + ": " + ", ".join(q["ticker"] for q in queued))
+            armed = rsi_long.arm(self.store, c, set(c.filter(pl.col("suspect"))["ticker"]))
+            if armed:
+                txt += f"\n➡️ {len(armed)} armadas na conta eToro DEMO (entrada automática pela MM11 de 4h)."
         self.send_system(txt)
-        return {"candidates": c.select("ticker", "rsi_w", "close", "stop", "suspect").to_dicts(), "queued": queued}
+        return {"candidates": c.select("ticker", "rsi_w", "close", "suspect").to_dicts(), "armed": armed}
 
     def rsi_long_cfg(self) -> dict:
         return self.s.get("rsi_weekly_long", {}) or {}
@@ -263,32 +262,82 @@ class Radar:
         return EtoroDemo(self.s.secrets.etoro_api_key, self.s.secrets.etoro_user_key)
 
     def rsi_long_step(self, step: str) -> None:
-        """Entrada / saída / reconciliação das posições da regra RSI semanal na conta eToro DEMO."""
+        """Verificação (entradas MM11 4h / reforços MM20 8h) ou reconciliação na conta eToro DEMO."""
         if not self.rsi_long_cfg().get("enabled"):
             return
         from radar.trading import rsi_long
         try:
             c = self._rsi_client()
-            if step == "enter":
-                rsi_long.enter(self.store, c, notify=self.send_system)
+            if step == "check":
+                from datetime import date as _date, timedelta as _td
+
+                from radar.sources.massive import MassiveSource
+                m = MassiveSource(self.s.secrets.massive_api_key)
+                today = _date.today()
+                rsi_long.check(self.store, c, lambda t: rsi_long.fetch_hourly(m, t, today - _td(days=45), today),
+                               notify=self.send_system)
             elif step == "reconcile":
                 rsi_long.reconcile(self.store, c, notify=self.send_system)
-            elif step == "exit":
-                held = rsi_long.ensure(self.store) or self.store.query(
-                    "SELECT DISTINCT ticker FROM rsi_trades WHERE status = 'open'")["ticker"].to_list()
-                if held:
-                    from datetime import date as _date, timedelta as _td
-
-                    from radar.technical import rsi_weekly as rw
-                    d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
-                                         "AND ticker IN (SELECT unnest(?))", [_date.today() - _td(days=3 * 365), held + ["SPY"]])
-                    days = sorted(d.filter(pl.col("ticker") == "SPY")["date"].to_list())
-                    w = rw.add_rsi(rw.weekly_closes(d, days)).sort("week_end").group_by("ticker").last()
-                    rsi_long.exit_due(self.store, c, dict(zip(w["ticker"], w["rsi_w"])), notify=self.send_system)
+                rsi_long.breakeven(self.store, c, notify=self.send_system)
             self.store.record_health(f"rsi_long:{step}", ok=True)
         except Exception as exc:  # noqa: BLE001
             self.store.record_health(f"rsi_long:{step}", ok=False, error=str(exc))
             log.error("rsi_long_failed", step=step, error=str(exc)[:300])
+
+    # ------------------------------------------------------------------ consolidação + ORB (trailing 10%, DEMO)
+    def consol_cfg(self) -> dict:
+        return self.s.get("consol_orb", {}) or {}
+
+    def consol_arm(self) -> dict:
+        """Depois do fecho: ações líquidas em consolidação média e curta ficam armadas para a sessão seguinte."""
+        if not self.consol_cfg().get("enabled"):
+            return {}
+        from datetime import date as _date, timedelta as _td
+
+        from radar.trading import consol_orb as co
+        from radar.trading.rsi_long import next_session
+        try:
+            cs = self.store.query("SELECT ticker, name FROM tickers WHERE type IN ('CS', 'ADRC')")
+            d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
+                                 "AND ticker IN (SELECT unnest(?))", [_date.today() - _td(days=420), sorted(cs["ticker"])])
+            cand = co.candidates(d)
+            session = next_session(cand["date"].max()) if not cand.is_empty() else None
+            armed = co.arm(self.store, cand, session, skip_pinned=bool(self.consol_cfg().get("skip_pinned"))) \
+                if session else cand
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("consol:arm", ok=False, error=str(exc))
+            log.error("consol_arm_failed", error=str(exc)[:300])
+            return {}
+        self.store.record_health("consol:arm", ok=True, rows=armed.height)
+        if not armed.is_empty():
+            names = dict(zip(cs["ticker"], cs["name"]))
+            lines = [f"📦 <b>Consolidação contraída</b> — {armed.height} armadas para {session} (eToro DEMO; direção pelo "
+                     "ORB de 5 min até às 11:00 NY, 2x, stop móvel 10%)"]
+            for r in armed.head(20).iter_rows(named=True):
+                lines.append(f"• {r['ticker']} {names.get(r['ticker'], '')[:28]} — faixa 20s {r['range20']:.1%}, "
+                             f"60s {r['range60']:.1%}" + (" ⚠️ salto e depois preso: OPA provável" if r.get("likely_deal")
+                                                           else " ⚠️ preso (possível OPA)" if r["pinned"] else ""))
+            self.send_system("\n".join(lines))
+        return {"armed": armed.height}
+
+    def consol_step(self, step: str) -> None:
+        if not self.consol_cfg().get("enabled"):
+            return
+        from radar.trading import consol_orb as co
+        try:
+            c = self._rsi_client()
+            if step == "check":
+                from radar.sources.massive import MassiveSource
+                from radar.trading.intraday_bars import bars5
+                m = MassiveSource(self.s.secrets.massive_api_key)
+                co.check(self.store, c, lambda t, d: bars5(m, t, d), notify=self.send_system,
+                         skip_pinned=bool(self.consol_cfg().get("skip_pinned")))
+            else:
+                co.reconcile(self.store, c, notify=self.send_system)
+            self.store.record_health(f"consol:{step}", ok=True)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"consol:{step}", ok=False, error=str(exc))
+            log.error("consol_failed", step=step, error=str(exc)[:300])
 
     # ------------------------------------------------------------------ paper trading (Alpaca, SÓ paper)
     def paper_cfg(self) -> dict:

@@ -54,8 +54,19 @@ exceptions:                       # decisão do utilizador (2026-11-29): o short
     allowed_short: true
     own_risk_budget: true         # fora dos limites acima; regras próprias em config.yaml paper_trading.short_fade
   rsi_weekly_long:                # decisão do utilizador (2026-11-29): RSI semanal < 20 → long na DEMO
+    arm_rsi_weekly_below: 24
+    entry: close 4h > SMA11 (cruzamento)
+    add: close 8h > SMA20 (cruzamento) -> 2.a perna igual
     leverage: 2
-    stop_pct: 10
-    risk_per_trade_pct: 0.5
-    max_positions: 10
+    stop_pct: 10                  # por perna
+    risk_per_trade_pct: 0.5       # por perna
+    max_positions: null           # sem limite (decisão 2026-11-29): só a caixa disponível
+    time_exit: null               # sem saída por tempo/RSI: correm até ao stop
+    breakeven_at_pct: 10          # +10% no preço desde a entrada da perna → stop para a entrada
     own_risk_budget: true         # fora dos limites acima; código em radar/trading/rsi_long.py
+  consol_orb:                     # decisão do utilizador (2026-11-29): consolidação + ORB, long OU short, na DEMO
+    leverage: 2
+    trailing_stop_pct: 10         # stop móvel (stopLossType "trailing" na eToro); pode vir a ser alargado
+    risk_per_trade_pct: 0.5
+    allowed_short: true
+    max_positions: null           # só a caixa disponível

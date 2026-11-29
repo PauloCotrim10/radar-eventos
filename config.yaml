@@ -271,5 +271,11 @@ technical:                           # camada técnica + eventos (radar/technica
 
 rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eToro DEMO (decisão do utilizador, 2026-11-29)
   enabled: true                      # false = só o alerta semanal (sem ordens)
-  # regras fixas em radar/trading/rsi_long.py: alavancagem 2x, stop −10% (stopLossRate na eToro), risco 0,5% do
-  # capital por trade (margem = 2,5%), máx. 10 posições, saída quando o RSI semanal volta a ≥ 50 ou 26 semanas
+  # radar/trading/rsi_long.py: RSI semanal < 24 arma 8 semanas; entrada quando a barra de 4h fecha acima da MM11;
+  # dobra (2.ª perna igual) quando a barra de 8h fecha acima da MM20; 2x, stop −10% por perna, risco 0,5% por perna
+  # (margem 2,5%); SEM limite de posições — só a caixa disponível; sem saída por tempo (correm até ao stop);
+  # break-even: com +10% no preço desde a entrada da perna, o stop passa para o preço de entrada
+
+consol_orb:                          # consolidação contraída → direção pelo ORB → CFD 2x com stop MÓVEL 10% (eToro DEMO)
+  enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py
+  skip_pinned: true                  # decisão 2026-11-29: excluir; true = não armar ações "presas" (faixa 60 sessões < 6%: típico de OPA pendente)
