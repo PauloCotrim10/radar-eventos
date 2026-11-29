@@ -1,6 +1,8 @@
 Atalhos do Radar de Eventos (duplo clique)
 
-1 - Abrir Dashboard        abre o painel no browser (http://localhost:8501). Fechar a janela preta desliga o painel.
+1 - Abrir Dashboard        abre o painel no browser (http://localhost:8501). O painel corre em segundo plano
+                           (sem janela); se ja estiver a correr, so abre o browser.
+                           arranca sozinho ao entrar no Windows (tarefa RadarDashboard).
 2 - Estado do Radar        resumo: radar a correr?, paper trading, go/no-go, ranking, alertas, social, fontes com erro.
 3 - Reiniciar Radar        pára e volta a arrancar o radar (usar depois de mudar o .env ou a config).
 4 - Parar Radar            pára o radar (pede confirmação). O vigilante volta a ligá-lo; para o manter desligado

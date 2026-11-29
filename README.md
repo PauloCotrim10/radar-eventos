@@ -378,7 +378,7 @@ continuam com 5 min), e as recolhas sociais diárias correm sempre 3 min depois 
 
 | Ficheiro | Faz |
 |---|---|
-| `1 - Abrir Dashboard.bat` | painel Streamlit em http://localhost:8501 (abre o browser; fechar a janela desliga o painel) |
+| `1 - Abrir Dashboard.bat` | painel Streamlit em http://localhost:8501, em segundo plano e só neste PC (`scripts/dashboard.ps1`: se já estiver a correr só abre o browser; senão arranca-o sem janela) |
 | `2 - Estado do Radar.bat` | resumo na consola (`scripts/estado.py`): radar vivo?, paper trading, go/no-go, ranking, alertas, social, fontes com erro |
 | `3 - Reiniciar Radar.bat` | pára e arranca a tarefa RadarEventos (depois de mudar `.env`/config) |
 | `4 - Parar Radar.bat` / `5 - Iniciar Radar.bat` | parar (com confirmação; o vigilante volta a ligá-lo) / arrancar |

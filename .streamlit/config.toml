@@ -1,4 +1,5 @@
 [server]
+address = "localhost"     # só neste PC (não aceitar ligações da rede)
 headless = true
 port = 8501
 

@@ -59,7 +59,7 @@ sh_trades, sh_curve, sh_intents = load("shadow_trades"), load("shadow_curve"), l
 c_armed, c_trades, r_armed, r_trades = load("consol_armed"), load("consol_trades"), load("rsi_armed"), load("rsi_trades")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
-                "Shadow (técnico)", "Consolidação e RSI"])
+                "Shadow (técnico)", "Consolidação e RSI", "🔥 Rank global"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -316,3 +316,37 @@ with tabs[9]:
         st.dataframe(r_trades.sort("entry_date", descending=True).select(
             "ticker", "leg", "trigger", "status", "entry_date", "ref_price", "entry_fill", "stop_price", "amount", "ret", "note"),
             use_container_width=True, hide_index=True)
+
+# ------------------------------------------------------------------------------------------ rank global
+with tabs[10]:
+    from radar import global_rank as gr
+    st.subheader("🔥 Rank global — ações sob vigilância em várias camadas ao mesmo tempo")
+    st.caption("Junta todas as camadas do radar por ação: eventos (insiders, Congresso, 13F, 13D/G, 8-K, contratos, "
+               "fluxos, social…), RSI semanal < 24, consolidação contraída, short de gaps e posições DEMO abertas. "
+               "Ordena pelo nº de camadas diferentes e depois pelos pontos (+ alta, − baixa). "
+               "⚠️ É uma ordenação para vigilância, NÃO um sinal validado nem aconselhamento.")
+    days = st.slider("Sinais de eventos dos últimos N dias", 3, 60, 14, key="gr_days")
+    lay = gr.layers(signals, ranking, r_armed, c_armed, watch,
+                    gr.open_positions_from(r_trades, c_trades, paper), now=now, days=days)
+    g = gr.rank(lay, names, top=100)
+    if g.is_empty():
+        st.info("Sem ações sob vigilância.")
+    else:
+        c = st.columns(4)
+        c[0].metric("Ações sob vigilância", lay["ticker"].n_unique())
+        c[1].metric("Com ≥ 3 camadas", g.filter(pl.col("camadas") >= 3).height)
+        c[2].metric("Com ≥ 4 camadas", g.filter(pl.col("camadas") >= 4).height)
+        c[3].metric("Camadas técnicas/DEMO", lay.filter(~pl.col("layer").str.starts_with("eventos")
+                                                        & (pl.col("layer") != "ranking de eventos"))["ticker"].n_unique())
+        min_c = st.radio("Mínimo de camadas", [1, 2, 3, 4], index=1, horizontal=True, key="gr_min")
+        view = g.filter(pl.col("camadas") >= min_c)
+        st.dataframe(view.select("rank", "ticker", "nome", "camadas", "pontos", "direcao", "quais"),
+                     use_container_width=True, hide_index=True, height=520,
+                     column_config={"pontos": st.column_config.NumberColumn("pontos", format="%+.1f"),
+                                    "camadas": st.column_config.ProgressColumn("camadas", min_value=0, max_value=6, format="%d"),
+                                    "quais": st.column_config.TextColumn("camadas ativas", width="large")})
+        pick = st.selectbox("Ver o detalhe de", view["ticker"].to_list(), key="gr_pick")
+        if pick:
+            det = lay.filter(pl.col("ticker") == pick).sort("points", descending=True)
+            st.dataframe(det.select("layer", "points", "detail"), use_container_width=True, hide_index=True,
+                         column_config={"points": st.column_config.NumberColumn("pontos", format="%+.1f")})
