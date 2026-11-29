@@ -1,0 +1,55 @@
+# Política de trading — "Adaptive Trading Radar" (definida pelo utilizador em 2026-11-29).
+# Versionada: qualquer alteração muda o hash gravado em cada backtest e em cada intenção de ordem.
+# O backtest e a execução Demo usam ESTE ficheiro, os dois — o que se testa é o que se executa.
+# Não é aconselhamento de investimento; conta DEMO / VIRTUAL, nunca dinheiro real.
+
+version: 1
+name: Adaptive Trading Radar
+broker: etoro
+environment: demo                 # tem de ser exatamente "demo"; outro valor → o radar recusa executar
+initial_equity_usd: 88450
+philosophy: adaptive
+benchmarks: [SP500_TOTAL_RETURN, NASDAQ100_TOTAL_RETURN]   # SPY e QQQ com dividendos reinvestidos
+
+risk:
+  risk_per_trade_pct: 0.25        # perda até ao stop, em % do capital
+  max_position_pct: 5
+  max_gross_exposure_pct: 50
+  max_concurrent_positions: 10
+  daily_loss_limit_pct: 1.5       # da equity no início do dia → sem entradas novas nesse dia
+  drawdown_warning_pct: 4         # do pico → aviso
+  drawdown_reduction_pct: 6       # → risco por trade a metade
+  drawdown_halt_pct: 8            # → sem entradas novas até nova decisão humana
+  leverage_enabled: false
+  short_selling_enabled: false
+  averaging_down_enabled: false
+  max_spread_pct: 0.5             # sem entrada se o spread da cotação passar disto
+  max_quote_age_s: 120            # cotação velha → sem entrada
+  avoid_earnings_days: 2          # não abrir posições nos N dias úteis antes de resultados
+
+allocation:                       # % do orçamento de risco por família
+  momentum_breakout: 30
+  trend_following: 25
+  mean_reversion: 15
+  event_driven: 20
+  relative_strength: 10
+
+family_map:                       # famílias do registo técnico → famílias de alocação
+  MomentumBreakout: momentum_breakout
+  TrendPullback: trend_following
+  MeanReversion: mean_reversion
+  StructurePriceAction: mean_reversion
+  ElliottFibonacci: trend_following
+  QuantFactors: relative_strength
+  Event: event_driven
+
+execution:
+  mode: shadow                    # read_only → shadow (intenções sem ordens) → demo
+  demo_order_writes: false        # só o utilizador muda para true (decisão de 2026-11-29)
+  real_trading_allowed: false     # fixo; o código recusa qualquer outro valor
+  agent_portfolio_allowed: false  # fixo
+
+exceptions:                       # decisão do utilizador (2026-11-29): o short de gaps fica sempre, à parte
+  short_fade:
+    allowed_short: true
+    own_risk_budget: true         # fora dos limites acima; regras próprias em config.yaml paper_trading.short_fade
