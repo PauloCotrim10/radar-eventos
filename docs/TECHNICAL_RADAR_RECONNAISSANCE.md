@@ -142,3 +142,67 @@ Correção: no relatório de 27/11 só o consenso 13F confirmou no teste contra 
 - Conclusão: **nada passa para shadow**. Dentro do S&P 500 (ações grandes, muito analisadas), estes eventos não dão
   vantagem demonstrável com stops e regras de saída técnicas. Os travões de drawdown (8% → paragem) dominam o
   resultado de vários conjuntos (dependência do caminho).
+
+## 9. Eventos fora do S&P 500 (2026-11-29) — `reports/events_broad_2026-11-29.md`
+
+Universo (decisão do utilizador): ações ordinárias fora do S&P 500 na data, preço ≥ $5, ADV 20 sessões anteriores
+≥ $2M; escalões L/M/S com custos 5/10/20 pb por lado. Mesmas regras pré-registadas; teste selado.
+
+- Consenso 13F: negativo em M e S no treino (t −6,7 / −10,1), nulo em L. Não confirma.
+- PEAD a subir: misto; só L positivo nos dois períodos, mas não bate o controlo com significância.
+- **Top 13F em ações grandes fora do S&P (L, ≥ $50M/dia)** é o único consistente:
+  - sem gatilho: R +0,11 (t 3,7) treino, +0,13 (t 2,8) validação; carteira +11,7% / +9,5% (Sharpe 0,85 / 1,49,
+    DD 7,5% / 4,4%, exposição média 15–23%);
+  - com gatilho: R +0,23 (t 4,2) / +0,35 (t 4,2), t vs controlo 1,3 / 2,2; carteira +13,2% / +1,5%.
+- ⚠️ Escolhido DEPOIS de ver a validação, entre 36 combinações (42 tentativas registadas) → viés de seleção. Só o
+  período de teste selado (dez/2025 →), aberto UMA vez com tudo congelado, pode confirmar.
+- Mesmo a confirmar, rende menos que o S&P 500 TR em termos absolutos (exposição baixa); a vantagem seria de retorno
+  ajustado ao risco/drawdown.
+
+## 10. Teste aberto (2026-11-29) — candidato DESCARTADO
+
+Critérios congelados antes em `config/technical/frozen_candidates.yaml`. No teste (2025-12 → 2026-11):
+- principal EV_F13F_TOP (L, fora do S&P): R médio +0,002 (t 0,1), carteira −0,9% (×1) / −1,8% (×2) vs S&P 500 TR
+  +6,5% → **falha**.
+- secundária (+TRIG, só informativa): carteira +8,8%, mas R médio sinal a sinal −0,04 (t −1,0) → incoerente; não é
+  resgatada.
+- O período de teste está gasto para seleção. Nova evidência só com dados novos (ao vivo / shadow sem ordens).
+
+Balanço do dia: 8 plugins técnicos + regime, 3 eventos × 2 variantes × 4 universos/escalões, 78 tentativas
+registadas — **nenhuma estratégia confirmada**. A execução Demo da camada nova continua desligada.
+
+## 11. Filtro de ESTADO antes da estratégia (pedido do utilizador, 2026-11-29)
+
+`radar/technical/state.py`: estado por escala (curta 20 / média 60 / longa 200 sessões) — UP, DOWN, RANGE,
+TRANSITION — pela força da tendência em unidades de ruído (z = ln(C_t/C_t−n)/(σ√n)), compressão da faixa e
+inclinação da SMA; escala dominante = a de maior |z| em tendência. Cada estratégia só atua no estado que a sua lógica
+exige (`STATE_RULES`, pré-registado); eventos esperam até 20 sessões por ALTA curta/média sem BAIXA longa.
+⚠️ O teste já tinha sido usado → só treino/validação; confirmação só com dados novos.
+
+Resultados (custos ×1, treino / validação; S&P 500 TR +35,6% / +14,6%):
+| carteira com a política | sem estado | com estado |
+|---|---|---|
+| técnicas (S&P 500) | −7,5% / −3,0% | **+10,5% / +0,6%** (×2 custos: +5,1% / −1,3%) |
+| técnicas + regime | +1,6% / −1,3% | +5,3% / +0,4% |
+| política oficial (técnico + eventos) | −6,9% / −0,9% | **+2,9% / +4,2%** (Sharpe val. 0,79, DD 3,4%) |
+
+- O filtro de estado melhora tudo nos dois períodos — a direção dá razão à hipótese do utilizador.
+- Mas nada bate o S&P 500 TR, os Deflated Sharpe ficam ≤ 10%, e sinal a sinal a maioria das técnicas continua
+  negativa na validação (exceções não significativas: momentum transversal, Wyckoff).
+- Fora do S&P: top 13F + estado nas grandes (L) é o sinal mais forte sinal a sinal (R +0,39 t 5,9 / +0,40 t 2,8;
+  bate o controlo, t 2,4), mas a carteira na validação dá −2,0%.
+- Próximo passo honesto: correr a "política oficial com estado" em **shadow** (intenções de ordem sem enviar) a partir
+  de agora — é a única forma limpa de a confirmar.
+
+## 12. Modo SHADOW (2026-11-29) — `radar/trading/shadow.py`
+
+- Política oficial com filtro de estado (técnicas + regime + eventos com espera pelo estado), a partir de 2026-11-30.
+- Todos os dias úteis às 19:45 NY (job `shadow:run`): reconstrói estado/sinais com os preços do dia, repete a carteira
+  desde o início com o MESMO motor do backtest (determinístico; um dia falhado recupera-se no seguinte) e grava as
+  intenções de ordem para a próxima abertura (`shadow_intents`, ID único → idempotente, `sent = false`).
+- Nada é enviado: o módulo não importa nenhum cliente de corretora (há um teste que o garante).
+- Telegram: resumo diário com capital virtual e intenções não enviadas. Dashboard: separador "Shadow (técnico)"
+  com o aviso DEMO / VIRTUAL — NÃO É DINHEIRO REAL e a política em vigor.
+- Eventos ao vivo: 13F top/consenso da tabela `signals`. PEAD ao vivo precisa da FINNHUB_API_KEY (em falta).
+- Passar a ordens Demo exige o OK explícito do utilizador (`execution.demo_order_writes: true`) e a fase D
+  (gateway com idempotência, reconciliação e interruptor de emergência) — ainda não construída.

@@ -388,3 +388,14 @@ continuam com 5 min), e as recolhas sociais diárias correm sempre 3 min depois 
 No Ambiente de Trabalho: "Radar - Dashboard", "Radar - Estado" e "Radar - Todos os atalhos". Nenhum atalho abre a base
 DuckDB (está sempre em uso pelo radar): leem os ficheiros exportados a cada 15 min. O Streamlit corre em modo
 headless (`.streamlit/config.toml`) para não ficar parado na pergunta de email da 1.ª vez.
+
+### Camada técnica, eventos e modo shadow (29/11/2026)
+
+- Investigação: `python -m radar.technical.run`, `python -m radar.technical.run_events`,
+  `python -m radar.technical.run_events_broad` → `reports/technical_*.md`, `events_*.md`, `events_broad_*.md`.
+  Plano e resultados: `docs/TECHNICAL_RADAR_RECONNAISSANCE.md`. Política de risco: `config/trading_policy.yaml`.
+- Antes de qualquer estratégia, o estado do ticker por escala (consolidação / alta / baixa; 20 / 60 / 200 sessões):
+  `radar/technical/state.py`.
+- **Shadow** (`technical.shadow` em config.yaml): a política oficial com filtro de estado corre todos os dias úteis às
+  19:45 NY, sem enviar ordens; resultados no Telegram e no separador "Shadow (técnico)" do dashboard.
+  DEMO / VIRTUAL — NÃO É DINHEIRO REAL. Ordens Demo só com OK explícito (`execution.demo_order_writes`).

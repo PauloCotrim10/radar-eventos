@@ -79,6 +79,10 @@ def build_scheduler(radar) -> BlockingScheduler:
                       id="paper:reconcile_intraday", misfire_grace_time=300)
         sched.add_job(radar.paper_reconcile, CronTrigger(day_of_week="mon-fri", hour=16, minute=15, timezone=ny),
                       id="paper:reconcile")
+    if (radar.s.get("technical.shadow", {}) or {}).get("enabled"):
+        # depois dos preços do dia (23:15 Lisboa ≈ 18:15 NY) e da lista do short de gaps (19:30 NY)
+        sched.add_job(radar.shadow_run, CronTrigger(day_of_week="mon-fri", hour=19, minute=45,
+                                                    timezone="America/New_York"), id="shadow:run")
     if "altdata" in radar.modules:  # App Store + patentes, uma vez por dia
         sched.add_job(radar.run_altdata, CronTrigger(hour=7, minute=5), id="module:altdata")
     # resumos (Lisboa) e export para o dashboard

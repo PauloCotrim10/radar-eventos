@@ -26,6 +26,7 @@ from radar.technical import plugins as pg
 from radar.technical import universe as un
 from radar.technical.features import FEATURE_VERSION, add_features, pivots, weekly_bars
 from radar.technical.policy import load as load_policy
+from radar.technical.state import STATE_VERSION, add_state, filter_by_state, with_prev_state
 
 log = get_logger("technical.run")
 ROOT = Path(__file__).resolve().parents[2]
@@ -100,11 +101,14 @@ def main() -> None:
     f = pivots(add_features(px))
     f = un.membership_mask(mem, f)
     f = f.with_columns(pl.col("in_universe").fill_null(False))
+    f = with_prev_state(add_state(f))   # estado de mercado por escala, ANTES das estratégias
     weekly = weekly_bars(px, trading_days)
     reg = pg.regime(px.filter(pl.col("ticker") == "SPY"))
 
     sig = pg.generate(f, weekly)
     sig_reg = pg.ta099_regime_filter(sig, reg)
+    sig_state = filter_by_state(sig, f)
+    sig_state_reg = pg.ta099_regime_filter(sig_state, reg)
     log.info("technical_signals", n=sig.height, regime_filtered=sig_reg.height)
 
     from radar.sources.massive import MassiveSource
@@ -112,17 +116,18 @@ def main() -> None:
     tr = total_return_index(px.filter(pl.col("ticker").is_in(BENCH)), divs)
 
     splits = {k: v for k, v in SPLITS.items() if k != "test" or a.unseal_test}
-    cfg = {"params": pg.PARAMS, "versions": pg.VERSION, "features": FEATURE_VERSION, "policy_hash": policy.hash,
+    cfg = {"params": pg.PARAMS, "versions": pg.VERSION, "features": FEATURE_VERSION, "state": STATE_VERSION, "policy_hash": policy.hash,
            "splits": {k: [str(x) for x in v] for k, v in splits.items()}, "costs": bt.Costs().__dict__,
            "universe": "sp500_wikipedia_pit", "snapshot": snap_meta.get("created_at") or str(today)}
     cfg_hash = hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
     # ---------------------------------------------------------------- 1. cada estratégia, sinal a sinal
     per = []
-    outcomes = bt.trade_outcomes(f, sig)
-    ctrl = pl.concat([bt.random_control(f, sig, seed=100 + i) for i in range(a.draws)])
+    sig_all = pl.concat([sig, sig_state])
+    outcomes = bt.trade_outcomes(f, sig_all)
+    ctrl = pl.concat([bt.random_control(f, sig_all, seed=100 + i) for i in range(a.draws)])
     ctrl_out = bt.trade_outcomes(f, ctrl)
-    for sid in sorted(sig["strategy_id"].unique()):
+    for sid in sorted(sig_all["strategy_id"].unique()):
         for split, (d0, d1) in splits.items():
             o = outcomes.filter((pl.col("strategy_id") == sid) & pl.col("date").is_between(d0, d1))
             c = ctrl_out.filter((pl.col("strategy_id") == sid) & pl.col("date").is_between(d0, d1))
@@ -139,7 +144,8 @@ def main() -> None:
     # ---------------------------------------------------------------- 2. carteira com a política
     port = []
     curves = {}
-    for label, ss in (("todas", sig), ("todas+regime(TA099)", sig_reg)):
+    for label, ss in (("todas", sig), ("todas+regime(TA099)", sig_reg), ("todas+ESTADO", sig_state),
+                      ("todas+ESTADO+regime", sig_state_reg)):
         for split, (d0, d1) in splits.items():
             for mult in (1.0, 1.5, 2.0):
                 trades, curve = bt.simulate_portfolio(f, ss, policy, bt.Costs(mult=mult), d0, d1)
@@ -157,7 +163,7 @@ def main() -> None:
     # registo de experiências (todas as tentativas ficam, incluindo as que falham)
     exp_p = tdir / "experiments.parquet"
     exp = pl.DataFrame([{"run_at": datetime.now(timezone.utc), "config_hash": cfg_hash, "config": json.dumps(cfg, default=str),
-                         "trials": len(pg.PARAMS) + 1}])
+                         "trials": 2 * len(pg.PARAMS) + 2}])
     (pl.concat([pl.read_parquet(exp_p), exp], how="vertical_relaxed") if exp_p.exists() else exp).write_parquet(exp_p)
     n_trials = pl.read_parquet(exp_p)["trials"].sum()
 
@@ -166,7 +172,9 @@ def main() -> None:
 
 def write_report(per: pl.DataFrame, port: pl.DataFrame, curves: dict, cfg: dict, cfg_hash: str, n_trials: int,
                  mem: pl.DataFrame, sig: pl.DataFrame, unsealed: bool, policy) -> None:
-    L = [f"# Technical Radar — 1.ª corrida de investigação ({date.today()})", "",
+    L = [f"# Technical Radar — estratégias com e sem filtro de ESTADO ({date.today()})", "",
+         "`+STATE` = só quando o ticker está no estado/escala exigido pela estratégia (radar/technical/state.py).",
+         "⚠️ O período de teste já foi usado em 2026-11-29 → esta versão só tem treino e validação; confirmação só com dados novos (shadow).", "",
          "**Só investigação. Nenhum resultado aqui é uma promessa de retorno. Conta DEMO / VIRTUAL.**", "",
          f"- config hash `{cfg_hash}` · política `{policy.hash}` · features `{cfg['features']}` · snapshot {cfg['snapshot']}",
          f"- universo: S&P 500 point-in-time (Wikipedia), {mem['ticker'].n_unique()} tickers no período",

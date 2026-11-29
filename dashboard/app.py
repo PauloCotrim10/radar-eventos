@@ -55,7 +55,10 @@ paper, watch, health, social, alerts, tickers = (load("paper_trades"), load("pap
 names = dict(zip(tickers["ticker"], tickers["name"])) if not tickers.is_empty() else {}
 now = datetime.now(timezone.utc)
 
-tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde"])
+sh_trades, sh_curve, sh_intents = load("shadow_trades"), load("shadow_curve"), load("shadow_intents")
+
+tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
+                "Shadow (técnico)"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -200,3 +203,53 @@ with tabs[6]:
 with tabs[7]:
     if not health.is_empty():
         st.dataframe(health.sort("consecutive_failures", descending=True), use_container_width=True, hide_index=True)
+
+# ------------------------------------------------------------------------------------------ shadow
+with tabs[8]:
+    st.error("DEMO / VIRTUAL — NÃO É DINHEIRO REAL · modo SHADOW: nenhuma ordem é enviada à corretora")
+    st.subheader("Política oficial com filtro de estado (técnico + eventos)")
+    try:
+        import yaml
+        pol = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "trading_policy.yaml").read_text(encoding="utf-8"))
+        r = pol["risk"]
+        st.caption(f"Política v{pol['version']} · modo {pol['execution']['mode']} · ordens Demo "
+                   f"{'LIGADAS' if pol['execution']['demo_order_writes'] else 'desligadas'} · risco {r['risk_per_trade_pct']}%/trade · "
+                   f"máx. {r['max_position_pct']}%/posição · {r['max_gross_exposure_pct']}% bruto · {r['max_concurrent_positions']} posições · "
+                   f"DD {r['drawdown_warning_pct']}/{r['drawdown_reduction_pct']}/{r['drawdown_halt_pct']}% · sem shorts nem alavancagem")
+    except Exception:  # noqa: BLE001
+        pass
+    if sh_curve.is_empty():
+        st.info("Ainda sem dados: o shadow começa a 30/11/2026 e corre nos dias úteis às 19:45 de Nova Iorque.")
+    else:
+        eq0 = 88450.0
+        last = sh_curve.sort("date").row(-1, named=True)
+        cl = sh_trades.filter(pl.col("status") == "closed") if not sh_trades.is_empty() else sh_trades
+        op = sh_trades.filter(pl.col("status") == "open") if not sh_trades.is_empty() else sh_trades
+        c = st.columns(5)
+        c[0].metric("Capital virtual", f"${last['equity']:,.0f}", pct(last["equity"] / eq0 - 1))
+        c[1].metric("Exposição", f"{last['gross'] * 100:.0f}%")
+        c[2].metric("Abertas", op.height)
+        c[3].metric("Fechadas", cl.height)
+        c[4].metric("R médio (fechadas)", f"{cl['r'].mean():+.2f}" if not cl.is_empty() else "—")
+        spy = prices.filter(pl.col("ticker") == "SPY").filter(pl.col("date") >= sh_curve["date"].min()).sort("date")
+        curve = sh_curve.sort("date").with_columns(shadow=pl.col("equity") / eq0 - 1)
+        if spy.height > 1:
+            curve = curve.join(spy.select("date", (pl.col("close") / spy["close"][0] - 1).alias("SPY (preço)")), on="date", how="left")
+        long = curve.select("date", "shadow", *[x for x in ["SPY (preço)"] if x in curve.columns]).unpivot(index="date")
+        st.altair_chart(alt.Chart(long.to_pandas()).mark_line().encode(
+            x=alt.X("date:T", title=None), y=alt.Y("value:Q", title="retorno", axis=alt.Axis(format="%")),
+            color=alt.Color("variable:N", title=None)), use_container_width=True)
+        if not op.is_empty():
+            st.markdown("**Posições abertas (virtuais)**")
+            st.dataframe(op.select("ticker", "strategy_id", "entry_date", "shares", "entry", "stop", "pnl", "r"),
+                         use_container_width=True, hide_index=True)
+        if not cl.is_empty():
+            st.markdown("**Trades fechados**")
+            st.dataframe(cl.sort("exit_date", descending=True).select(
+                "ticker", "strategy_id", "entry_date", "exit_date", "shares", "entry", "exit", "pnl", "r", "reason"),
+                use_container_width=True, hide_index=True)
+    if not sh_intents.is_empty():
+        st.markdown("**Intenções de ordem (NÃO enviadas)**")
+        st.dataframe(sh_intents.sort("created_at", descending=True).select(
+            "for_open", "ticker", "strategy_id", "side", "qty", "ref_price", "stop", "risk_usd", "notional", "sent"),
+            use_container_width=True, hide_index=True)

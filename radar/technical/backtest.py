@@ -149,7 +149,9 @@ class Book:
 
 
 def simulate_portfolio(f: pl.DataFrame, signals: pl.DataFrame, policy: Policy, costs: Costs = Costs(),
-                       start: date | None = None, end: date | None = None) -> tuple[pl.DataFrame, pl.DataFrame]:
+                       start: date | None = None, end: date | None = None, close_at_end: bool = True,
+                       book_out: list | None = None) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """close_at_end=False (modo shadow): as posições ainda abertas ficam no livro (devolvido em book_out[0])."""
     r = policy.risk
     book = Book(equity0=float(policy.raw["initial_equity_usd"]), cash=float(policy.raw["initial_equity_usd"]))
     cols = ["ticker", "open", "high", "low", "close", *EXIT_COLS]
@@ -209,8 +211,11 @@ def simulate_portfolio(f: pl.DataFrame, signals: pl.DataFrame, policy: Policy, c
         book.curve.append({"date": d, "equity": eq, "gross": gross / eq, "positions": len(book.positions)})
         prev_day = eq / prev_eq - 1
         prev_eq, peak = eq, max(peak, eq)
-    for p in list(book.positions.values()):   # fecho contabilístico no fim
-        _close(book, p, p.last_close, days[-1], "end_of_data", costs)
+    if close_at_end:
+        for p in list(book.positions.values()):   # fecho contabilístico no fim
+            _close(book, p, p.last_close, days[-1], "end_of_data", costs)
+    if book_out is not None:
+        book_out.append(book)
     curve = pl.DataFrame(book.curve)
     return pl.DataFrame(book.trades) if book.trades else pl.DataFrame(), curve.with_columns(
         blocked_days=pl.lit(blocked_days))

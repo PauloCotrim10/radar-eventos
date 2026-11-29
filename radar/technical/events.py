@@ -44,7 +44,12 @@ def public_day(events: pl.DataFrame, trading_days: list) -> pl.DataFrame:
 
 
 def load_events(path, trading_days: list) -> pl.DataFrame:
-    s = pl.read_parquet(path).filter(pl.col("direction") == "bull")
+    return events_from_df(pl.read_parquet(path), trading_days)
+
+
+def events_from_df(s: pl.DataFrame, trading_days: list) -> pl.DataFrame:
+    """Sinais do radar (histórico do backtest ou tabela `signals` ao vivo) → eventos com dia público."""
+    s = s.filter(pl.col("direction") == "bull")
     frames = []
     for eid, cond in EVENTS.items():
         e = s.filter(cond).select("ticker", "public_time", "strength").with_columns(event_id=pl.lit(eid))
@@ -88,6 +93,13 @@ def generate(f: pl.DataFrame, events: pl.DataFrame, p=PARAMS) -> pl.DataFrame:
             (pl.col("close") > pl.col("sma50")) & (pl.col("close") > pl.col("prior_high5")))
         first = cand.sort("date").group_by("ticker", "ev_date").first()
         out.append(_signals(first, eid + "+TRIG"))
+        # +STATE (paciência): esperar até EVENT_WAIT sessões que o ticker esteja no estado certo
+        if "state_s" in f.columns:
+            from radar.technical.state import EVENT_STATE, EVENT_WAIT
+            st = f.select("ticker", "date", "state_s", "state_m", "state_l")
+            c2 = e2.join(days, on="ticker").filter((pl.col("k") >= pl.col("k0")) & (pl.col("k") <= pl.col("k0") + EVENT_WAIT))
+            c2 = c2.join(st, on=["ticker", "date"]).filter(EVENT_STATE.fill_null(False)).join(base, on=["ticker", "date"])
+            out.append(_signals(c2.sort("date").group_by("ticker", "ev_date").first(), eid + "+STATE"))
     return pl.concat(out).sort("date", "strategy_id", "ticker")
 
 

@@ -1,0 +1,27 @@
+# Candidatos congelados ANTES de abrir o período de teste (2025-12-01 →). Não editar depois de abrir.
+# Congelado em 2026-11-29, antes da corrida com --unseal-test (decisão do utilizador: "Sim, abrir o teste").
+
+- id: EV_F13F_TOP_L_NONSP500
+  primary: EV_F13F_TOP            # variante principal (sem gatilho): consistente em treino e validação na carteira
+  secondary: EV_F13F_TOP+TRIG     # variante secundária (só informativa)
+  universe: non_sp500_cs_price5_adv2m
+  bucket: L                       # ADV 20 sessões anteriores ≥ $50M/dia
+  costs_bps_per_side: 5
+  fee_per_order_usd: 1
+  event_params: {window: 10, breakout_lookback: 5, stop_atr: 2.0, exit_below: sma50, max_hold: 40, dedup_days: 30}
+  policy: config/trading_policy.yaml (event_driven com 100% do orçamento — investigação)
+  selection: pós-hoc (escolhido depois da validação, entre 36 combinações; 42 tentativas registadas)
+  success_criteria:               # TODOS para passar a shadow (variante principal, período de teste)
+    signal_mean_r_positive_t: 2.0         # R médio > 0 com t ≥ 2
+    signal_beats_control: true            # R médio > R do controlo aleatório do mesmo escalão
+    portfolio_return_positive: true       # retorno da carteira > 0 com custos ×1
+    portfolio_positive_at_2x_costs: true  # e > 0 com custos ×2
+    portfolio_max_dd_below: 0.08          # sem atingir a paragem de 8%
+  if_fails: descartado; não se procura outra variante no mesmo período de teste
+  # ---- RESULTADO no teste (aberto 2026-11-29, reports/events_broad_TEST_2026-11-29.md) ----
+  test_result:
+    primary: {signal_mean_r: 0.002, t: 0.1, beats_control: true, portfolio_x1: -0.0087, portfolio_x2: -0.0180, max_dd: 0.071}
+    secondary_info: {signal_mean_r: -0.044, t: -1.0, portfolio_x1: 0.0877, portfolio_x2: 0.0803, max_dd: 0.047}
+    verdict: FAILED            # critério t ≥ 2 e carteira > 0 falham na variante principal → descartado
+    note: a secundária teve carteira positiva mas R médio negativo sinal a sinal; não se "resgata" (seria escolher
+          depois de ver o teste). O período de teste está gasto para seleção.

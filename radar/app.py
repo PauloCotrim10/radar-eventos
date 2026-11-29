@@ -200,6 +200,28 @@ class Radar:
             log.error("dashboard_export_failed", error=str(exc)[:300])
             return {}
 
+    # ------------------------------------------------------------------ shadow (política técnica + eventos, SEM ordens)
+    def shadow_run(self) -> dict:
+        """Modo shadow da política oficial com filtro de estado: repete a carteira desde o início e grava as
+        intenções de ordem para a próxima abertura. Nada é enviado à corretora (radar/trading/shadow.py)."""
+        c = self.s.get("technical.shadow", {}) or {}
+        if not c.get("enabled"):
+            return {}
+        from datetime import date as _date
+
+        from radar.trading import shadow
+        try:
+            res = shadow.run(self.store, self.s.data_dir, _date.fromisoformat(str(c.get("start", "2026-11-30"))),
+                             contact=self.s.secrets.wikimedia_contact)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("shadow:run", ok=False, error=str(exc))
+            log.error("shadow_failed", error=str(exc)[:300])
+            return {}
+        self.store.record_health("shadow:run", ok=True, rows=len(res.get("intents") or []))
+        if c.get("telegram", True) and res.get("status") == "ok":
+            self.send_system(shadow.telegram_text(res))
+        return res
+
     # ------------------------------------------------------------------ paper trading (Alpaca, SÓ paper)
     def paper_cfg(self) -> dict:
         return self.s.get("paper_trading.short_fade", {}) or {}

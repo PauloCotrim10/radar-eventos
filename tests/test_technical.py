@@ -175,3 +175,55 @@ def test_event_public_day_and_trigger():
     assert plain["date"].to_list() == [ds[60]]
     assert trig["date"].to_list() == [ds[64]]      # 1.º fecho acima da SMA50 e da máxima (high = fecho +1%) das 5 anteriores
     assert (s["stop"] < 106).all() and set(s["family"]) == {"Event"}
+
+
+def test_broad_universe_control_keeps_bucket():
+    from radar.technical.run_events_broad import random_control_bucket
+    d = date(2024, 5, 1)
+    f = pl.DataFrame({"ticker": ["A", "B", "C"], "date": [d] * 3, "close": [10.0, 20.0, 40.0],
+                      "bucket": ["L", "L", "S"], "in_universe": [True, True, True]})
+    s = _sig(d, stop=9.0).with_columns(ticker=pl.lit("A"))
+    for seed in range(10):
+        c = random_control_bucket(f, s, seed)
+        assert c["ticker"][0] in ("A", "B")                          # nunca o C (outro escalão)
+        k = {"A": 1.0, "B": 2.0}[c["ticker"][0]]
+        assert c["stop"][0] == pytest.approx(9.0 * k)                 # mesma distância relativa do stop
+
+
+# ------------------------------------------------------------------------------------------ estado de mercado
+def _noisy(n, drift, seed=1, vol=0.01):
+    import random
+    rng, c, out = random.Random(seed), 100.0, []
+    for _ in range(n):
+        c *= 1 + drift + rng.gauss(0, vol)
+        out.append(c)
+    return out
+
+
+def test_state_detects_up_down_range_and_scale():
+    from radar.technical.state import add_state
+    up = add_state(bars("U", _noisy(300, 0.004))).row(-1, named=True)
+    dn = add_state(bars("D", _noisy(300, -0.004))).row(-1, named=True)
+    flat = add_state(bars("F", [100 + (i % 4) * 0.2 for i in range(300)], spread=0.002)).row(-1, named=True)
+    assert up["state_l"] == "UP" and up["state_m"] == "UP" and up["dom_state"] == "UP"
+    assert dn["state_l"] == "DOWN" and dn["dom_state"] == "DOWN"
+    assert flat["state_s"] == "RANGE" and flat["dom_state"] == "RANGE"
+    # escala certa: alta longa e forte, mas os últimos 20 dias de lado → domina a escala longa, curta em RANGE
+    closes = _noisy(280, 0.004) + [None] * 0
+    tail = [closes[-1] * (1 + (0.001 if i % 2 else -0.001)) for i in range(20)]
+    mix = add_state(bars("M", closes + tail)).row(-1, named=True)
+    assert mix["state_l"] == "UP" and mix["state_s"] in ("RANGE", "TRANSITION") and mix["dom_scale"] == "l"
+
+
+def test_state_is_causal_and_filters_signals():
+    from radar.technical.state import add_state, filter_by_state, with_prev_state
+    closes = _noisy(320, 0.002, seed=3)
+    full = add_state(bars("X", closes)).head(260).select("state_s", "state_m", "state_l", "dom_scale")
+    cut = add_state(bars("X", closes[:260])).select("state_s", "state_m", "state_l", "dom_scale")
+    assert full.equals(cut)
+    f = with_prev_state(add_state(bars("X", closes)))
+    d_up = f.filter(pl.col("state_l") == "UP")["date"][0]
+    d_no = f.filter(pl.col("state_l") != "UP")["date"][-1]
+    s = pl.concat([_sig(d_up, 1.0), _sig(d_no, 1.0)]).with_columns(strategy_id=pl.lit("TA029_10W_MA_BOUNCE"))
+    out = filter_by_state(s, f)
+    assert out["date"].to_list() == [d_up] and out["strategy_id"][0] == "TA029_10W_MA_BOUNCE+STATE"

@@ -262,3 +262,9 @@ paper_trading:
 watchlist:
   sector_machine_vision:
     tickers: [CGNX, TDY, AXON, MSI, ZBRA, ROK, EMR, KEYS, ADI, NVDA]
+
+technical:                           # camada técnica + eventos (radar/technical, radar/trading) — ver config/trading_policy.yaml
+  shadow:                            # modo SHADOW: política oficial com filtro de estado, SEM ordens (decisão 2026-11-29)
+    enabled: true
+    start: 2026-11-30                # só conta o que acontece a partir daqui (o teste do backtest já foi usado)
+    telegram: true                   # resumo diário com as intenções que NÃO foram enviadas

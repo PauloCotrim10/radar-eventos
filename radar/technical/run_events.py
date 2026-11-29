@@ -24,6 +24,7 @@ from radar.technical import universe as un
 from radar.technical.features import add_features, pivots
 from radar.technical.policy import Policy, load as load_policy
 from radar.technical.run import BENCH, SPLITS, dividends, fmt, membership, total_return_index
+from radar.technical.state import add_state, filter_by_state, with_prev_state
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -45,6 +46,7 @@ def main() -> None:
     days = sorted(px.filter(pl.col("ticker") == "SPY")["date"].to_list())
     f = un.membership_mask(mem, pivots(add_features(px))).with_columns(pl.col("in_universe").fill_null(False))
 
+    f = with_prev_state(add_state(f))
     events = evm.load_events(s.data_dir / "backtest" / "signals.parquet", days)
     sig = evm.generate(f, events)
     reg = pg.regime(px.filter(pl.col("ticker") == "SPY"))
@@ -77,11 +79,15 @@ def main() -> None:
     solo = Policy({**policy.raw, "allocation": {k: (100 if k == "event_driven" else 0) for k in policy.raw["allocation"]}})
     tech = pg.ta099_regime_filter(pg.generate(f, _weekly(px, days)), reg)
     port, curves = [], {}
-    sets = {"eventos (só event-driven)": (sig.filter(~pl.col("strategy_id").str.ends_with("+TRIG")), solo),
+    sets = {"eventos (só event-driven)": (sig.filter(~pl.col("strategy_id").str.contains("+", literal=True)), solo),
             "eventos+gatilho (só event-driven)": (sig.filter(pl.col("strategy_id").str.ends_with("+TRIG")), solo),
+            "eventos+ESTADO (só event-driven)": (sig.filter(pl.col("strategy_id").str.ends_with("+STATE")), solo),
             "consenso13F+gatilho (só)": (sig.filter(pl.col("strategy_id") == "EV_F13F_CONSENSUS+TRIG"), solo),
             "política oficial: técnico+regime + eventos+gatilho": (
-                pl.concat([tech, sig.filter(pl.col("strategy_id").str.ends_with("+TRIG"))]), policy)}
+                pl.concat([tech, sig.filter(pl.col("strategy_id").str.ends_with("+TRIG"))]), policy),
+            "política oficial com ESTADO: técnico+estado+regime + eventos+estado": (
+                pl.concat([pg.ta099_regime_filter(filter_by_state(pg.generate(f, _weekly(px, days)), f), reg),
+                           sig.filter(pl.col("strategy_id").str.ends_with("+STATE"))]), policy)}
     for label, (ss, pol) in sets.items():
         for split, (d0, d1) in splits.items():
             for mult in (1.0, 2.0):
@@ -101,7 +107,7 @@ def main() -> None:
     cfg_hash = hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()[:12]
     exp_p = tdir / "experiments.parquet"
     exp = pl.DataFrame([{"run_at": datetime.now(timezone.utc), "config_hash": cfg_hash, "config": json.dumps(cfg, default=str),
-                         "trials": 2 * len(evm.EVENTS)}])
+                         "trials": 3 * len(evm.EVENTS) + 2}])
     (pl.concat([pl.read_parquet(exp_p), exp], how="vertical_relaxed") if exp_p.exists() else exp).write_parquet(exp_p)
     n_trials = int(pl.read_parquet(exp_p)["trials"].sum())
     out.write_parquet(tdir / "event_outcomes.parquet")
@@ -114,7 +120,9 @@ def _weekly(px, days):
 
 
 def report(per, port, curves, cfg_hash, n_trials, events, sig, unsealed) -> None:
-    L = [f"# Camada event-driven — 1.ª corrida ({date.today()})", "",
+    L = [f"# Camada event-driven com ESTADO ({date.today()})", "",
+         "`+STATE` = esperar até 20 sessões que o ticker esteja em ALTA curta ou média, sem BAIXA longa.",
+         "⚠️ Teste já usado → só treino e validação.", "",
          "**Só investigação; conta DEMO / VIRTUAL; nada aqui é promessa de retorno.**", "",
          f"- config `{cfg_hash}` · eventos no S&P 500: {events.height} → sinais {sig.height} · tentativas registadas: {n_trials}",
          "- variantes pré-registadas: `event` (abertura seguinte) e `+TRIG` (fecho > SMA50 e > máx. 5 sessões, até 10 sessões)",
