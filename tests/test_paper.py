@@ -104,7 +104,7 @@ class EtoroSim:
         if p == "/api/v2/trading/execution/demo/orders":
             body = json.loads(req.content)
             assert body["transaction"] == "sellShort" and body["settlementType"] == "cfd" and body["leverage"] == 1
-            assert body["stopLossRate"] > 12.0  # stop ACIMA do preço num short
+            assert body["stopLossRate"] > 12.0 and body["stopLossType"] == "trailing"  # stop MÓVEL acima do preço
             self.last_order = body
             return httpx.Response(200, json={"orderId": 5551, "referenceId": req.headers["x-request-id"]})
         if p == "/api/v2/trading/info/demo/orders:lookup":
@@ -124,7 +124,7 @@ def test_etoro_demo_full_cycle(store):
     broker = EtoroBroker(EtoroDemo("APIKEY12345", "USERKEY12345", client=sim.client))
     done = sf.enter(store, broker, now=OPEN_NOW)
     assert len(done) == 1 and done[0]["broker"] == "etoro" and done[0]["amount"] == pytest.approx(99_000 * 0.05)
-    assert sim.last_order["stopLossRate"] == pytest.approx(15.6) and sim.last_order["instrumentId"] == 777
+    assert sim.last_order["stopLossRate"] == pytest.approx(13.8) and sim.last_order["instrumentId"] == 777
     assert all("/trading/" not in str(c.url) or "/demo/" in str(c.url) for c in sim.calls)  # só demo
     sf.reconcile(store, broker, today=TODAY)
     t = store.query("SELECT * FROM paper_trades").row(0, named=True)
@@ -147,7 +147,7 @@ def test_etoro_skips_not_shortable_and_detects_stop(store):
     sim.positions.clear()                           # o stop fechou a posição no eToro
     sf.reconcile(store, broker, today=TODAY)
     t = store.query("SELECT * FROM paper_trades").row(0, named=True)
-    assert t["status"] == "stopped" and t["exit_fill"] == pytest.approx(15.6) and t["ret"] == pytest.approx(-0.3)
+    assert t["status"] == "stopped" and t["exit_fill"] == pytest.approx(13.8) and t["ret"] == pytest.approx(-0.15)
 
 
 # ------------------------------------------------------------------------------------------ Alpaca PAPER
@@ -187,7 +187,7 @@ def test_alpaca_paper_full_cycle(store):
     broker = AlpacaBroker(a)
     assert sf.enter(store, AlpacaBroker(FakeAlpaca(etb=False)), now=OPEN_NOW) == []
     done = sf.enter(store, broker, now=OPEN_NOW)
-    assert len(done) == 1 and a.orders["o1"]["qty"] == 416 and a.orders["o2"]["stop_price"] == 15.6
+    assert len(done) == 1 and a.orders["o1"]["qty"] == 416 and a.orders["o2"]["stop_price"] == 13.8
     assert sf.enter(store, broker, now=OPEN_NOW) == []  # posição já aberta: não repete
     a.orders["o1"].update(status="filled", filled_avg_price="12.0")
     sf.reconcile(store, broker, today=TODAY)

@@ -426,3 +426,15 @@ Objetivo: muitas posições pequenas que apanhem movimentos muito grandes (seman
 - ⚠️ Ações "presas" (faixa de 60 sessões < 6%) — e sobretudo as que ficaram presas depois de um salto — são quase
   sempre **OPAs anunciadas** (preço colado ao valor da oferta): pouco espaço para subir e risco de queda com gap se o
   negócio falhar. **Incluídas** com aviso (decisão do utilizador, 29/11); `consol_orb.skip_pinned: true` exclui-as.
+
+### Regras comuns da eToro DEMO, tendência e stops móveis (29/11/2026, decisões do utilizador)
+
+- **"Move on"**: tickers que não existem na eToro (a pesquisa de instrumentos não os encontra — ex.: BOW, IQMX, OXLC) não
+  são armados nem tentados; passa-se ao seguinte (`radar/trading/etoro_util.py`).
+- **Alavancagem**: 2x quando a eToro permite nesse sentido; senão 1x (CFD ou, no long, ação real). O risco por posição
+  fica igual: a margem ajusta-se (`margin_for`).
+- **Tendência (swing)**: `radar/technical/trend.py` — ALTA / BAIXA / LATERAL pelas escalas média e longa do detetor de
+  estado; calculada a cada fecho para as ações líquidas (`trend_state`). A consolidação + ORB só entra a favor da tendência
+  (LATERAL aceita os dois sentidos); o rank global soma ±10; o dashboard mostra-a. "Trend is your friend."
+- **Stops móveis (trailing) em tudo**: consolidação 10%, pernas do RSI 10% (com break-even aos +10%, continuando móvel),
+  short de gaps **15%** (era +30% fixo; no backtest de 27/11 o +15% rendeu cerca de metade do +30%, com perda máx. −18%).

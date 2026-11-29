@@ -71,7 +71,7 @@ class EtoroBroker:
 
     def open_short(self, symbol: str, amount: float, ref_price: float, stop_price: float, tag: str) -> dict:
         iid = self.c.instrument_id(symbol)
-        res = self.c.open_short(iid, amount, stop_price, request_id=tag) or {}
+        res = self.c.open_short(iid, amount, stop_price, request_id=tag, trailing=True) or {}   # stop MÓVEL
         return {"entry_id": str(res.get("orderId")), "stop_id": None, "qty": int(math.floor(amount / ref_price)),
                 "position_id": None, "instrument_id": iid}
 

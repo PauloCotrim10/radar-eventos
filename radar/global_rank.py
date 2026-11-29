@@ -13,6 +13,8 @@ INDEPENDENTES apontam ao mesmo tempo. Cada camada conta uma vez (confluência), 
   consolidação contraída        armadas para a próxima sessão (consol_armed)   +12 (só +4 se presa: possível OPA)
   short de gaps                 lista de vigilância (paper_watchlist)          −8 (procura uma queda)
   posição DEMO aberta           rsi_trades / consol_trades / paper_trades      +5 no sentido da posição
+  tendência (swing)             trend_state (radar/technical/trend.py)         +10 ALTA / −10 BAIXA (só para ações
+                                                                               que já estão noutra camada)
 
 Ordenação: nº de camadas (desc) e depois |pontos| (desc). Direção: sinal da soma dos pontos.
 """
@@ -42,7 +44,7 @@ def _family(strategy: str, sub_type: str | None) -> str:
 def layers(signals: pl.DataFrame | None = None, ranking: pl.DataFrame | None = None,
            rsi_armed: pl.DataFrame | None = None, consol_armed: pl.DataFrame | None = None,
            watchlist: pl.DataFrame | None = None, open_positions: pl.DataFrame | None = None,
-           now: datetime | None = None, days: int = 14) -> pl.DataFrame:
+           now: datetime | None = None, days: int = 14, trends: pl.DataFrame | None = None) -> pl.DataFrame:
     """Uma linha por (ticker, camada) com os pontos e um detalhe legível."""
     now = now or datetime.now(timezone.utc)
     rows: list[dict] = []
@@ -84,6 +86,12 @@ def layers(signals: pl.DataFrame | None = None, ranking: pl.DataFrame | None = N
             sign = -1 if r["direction"] == "short" else 1
             rows.append({"ticker": r["ticker"], "layer": "posição DEMO aberta", "points": 5.0 * sign,
                          "detail": f"{r['direction']} · {r['strategy']}"})
+    if trends is not None and not trends.is_empty() and rows:
+        present = {r["ticker"] for r in rows}
+        for r in trends.filter(pl.col("ticker").is_in(list(present)) & pl.col("trend").is_in(["ALTA", "BAIXA"])).iter_rows(named=True):
+            sc = {"l": "longa", "m": "média"}.get(r.get("scale"), "")
+            rows.append({"ticker": r["ticker"], "layer": "tendência", "points": 10.0 if r["trend"] == "ALTA" else -10.0,
+                         "detail": f"{r['trend'].lower()} (escala {sc})"})
     return pl.DataFrame(rows, schema=OUT_COLS) if rows else pl.DataFrame(schema=OUT_COLS)
 
 

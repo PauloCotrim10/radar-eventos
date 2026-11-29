@@ -12,10 +12,11 @@ Objetivo do utilizador: muitas posições pequenas que apanhem movimentos muito 
    de 8h → segunda posição do mesmo tamanho.
    Barras de 4h/8h feitas a partir de barras de 1 hora da Massive com pré e pós-mercado, ancoradas às 4:00 de NY
    (4h: 4–8, 8–12, 12–16, 16–20; 8h: 4–12, 12–20). Só barras COMPLETAS contam.
-4. Cada perna: long CFD 2x, stop −10% do seu preço de entrada (stopLossRate na eToro), risco 0,5% do capital
-   (margem = 2,5% do capital). Sem limite de posições — só a caixa disponível (crédito da conta Demo) limita.
-   Break-even (decisão de 2026-11-29): quando o preço sobe +10% desde a entrada da perna (= +20% sobre a margem
-   a 2x), o stop passa para o preço de entrada (PATCH /api/v2/trading/demo/positions/{id}).
+4. Cada perna: long CFD 2x (se a eToro não permitir 2x → 1x, CFD ou ação real; radar/trading/etoro_util.py), stop
+   −10% do seu preço de entrada (stopLossRate na eToro), risco 0,5% do capital (margem 2,5% a 2x, 5% a 1x).
+   Tickers que não existem na eToro não são armados nem tentados ("move on"). Sem limite de posições — só a caixa disponível (crédito da conta Demo) limita.
+   Stop MÓVEL de 10% (trailing na eToro; decisão 2026-11-29). Break-even: com +10% desde a entrada da perna o stop
+   passa a partir do preço de entrada e continua móvel (PATCH /api/v2/trading/demo/positions/{id}).
    Sem saída por tempo nem por RSI: as posições correm até ao stop (decisão: apanhar movimentos de meses/anos).
 5. Verificações: dias úteis às 9:35, 12:05 e 15:30 de NY (ordens só com o mercado aberto); reconciliação de hora a
    hora; Telegram em cada abertura, rejeição e stop.
@@ -31,6 +32,7 @@ import polars as pl
 
 from radar.core.logging import get_logger
 from radar.paper.brokers import NYSE_HOLIDAYS, nyse_open
+from radar.trading.etoro_util import margin_for, tradable
 
 log = get_logger("trading.rsi_long")
 NY = ZoneInfo("America/New_York")
@@ -171,11 +173,12 @@ def account(client) -> tuple[float, float]:
     return eq, cash
 
 
-def _open_leg(store, client, *, ticker, setup, leg, arm_row, eq, cash, today, trigger, notify) -> dict | None:
+def _open_leg(store, client, *, ticker, setup, leg, arm_row, eq, cash, today, trigger, notify,
+              lev: int = LEVERAGE, settle: str = "cfd") -> dict | None:
     tid = leg_id(setup, leg)
     if store.one("SELECT 1 FROM rsi_trades WHERE trade_id = ?", [tid]):
         return None
-    amount = round(eq * RISK_PCT / (LEVERAGE * STOP_PCT), 2)        # perda no stop = 0,5% do capital
+    amount = margin_for(eq, RISK_PCT, lev, STOP_PCT)                # perda no stop = 0,5% do capital
     if amount > cash - CASH_BUFFER * eq:
         log.info("rsi_long_no_cash", ticker=ticker, leg=leg, cash=cash)
         return {"skip": "cash"}
@@ -186,18 +189,18 @@ def _open_leg(store, client, *, ticker, setup, leg, arm_row, eq, cash, today, tr
         return None                                                   # sem cotação de hoje: tenta na próxima verificação
     px = float(px)
     stop = round(px * (1 - STOP_PCT), 4)
-    res = client.open_long(iid, amount, LEVERAGE, stop, request_id=tid) or {}
+    res = client.open_position(iid, "long", amount, lev, stop, request_id=tid, settlement=settle, trailing=True) or {}
     oid = res.get("orderId")
     store.upsert_df("rsi_trades", pl.DataFrame([{
         "trade_id": tid, "setup_id": setup, "leg": leg, "trigger": trigger, "ticker": ticker,
         "signal_week": arm_row["arm_week"], "rsi_w": float(arm_row["rsi_w"]), "signal_close": float(arm_row["close"]),
-        "for_open": today, "status": "submitted", "instrument_id": iid, "amount": amount, "leverage": LEVERAGE,
+        "for_open": today, "status": "submitted", "instrument_id": iid, "amount": amount, "leverage": lev,
         "ref_price": px, "stop_price": stop, "entry_order_id": str(oid) if oid else None, "entry_date": today,
         "updated_at": datetime.now(timezone.utc)}]))
     if notify:
-        notify(f"🟢 <b>{LABEL}</b> — LONG {ticker} perna {leg} ({trigger}), 2x: margem ${amount:,.0f} "
-               f"(exposição ${amount * LEVERAGE:,.0f}) @ ~${px:.2f}, stop ${stop:.2f} (−10%; perda máx. ≈ "
-               f"${amount * LEVERAGE * STOP_PCT:,.0f}). RSI semanal {arm_row['rsi_w']:.1f} (semana {arm_row['arm_week']}).")
+        notify(f"🟢 <b>{LABEL}</b> — LONG {ticker} perna {leg} ({trigger}), {lev}x{' (ação real)' if settle == 'real' else ''}: "
+               f"margem ${amount:,.0f} (exposição ${amount * lev:,.0f}) @ ~${px:.2f}, stop MÓVEL 10% (início ${stop:.2f}; perda máx. ≈ "
+               f"${amount * lev * STOP_PCT:,.0f}). RSI semanal {arm_row['rsi_w']:.1f} (semana {arm_row['arm_week']}).")
     return {"ticker": ticker, "leg": leg, "amount": amount, "ref_price": px, "stop": stop, "order_id": oid}
 
 
@@ -224,7 +227,8 @@ def check(store, client, bars_fn, now: datetime | None = None, notify=None) -> l
     if armed.is_empty():
         return []
     eq, cash = account(client)
-    allowed = long_allowed(client, sorted(set(armed["ticker"])))
+    ways = tradable(client, sorted(set(armed["ticker"])))
+    allowed = {t: w["long"] for t, w in ways.items() if "long" in w}
     out = []
     for a in armed.sort("rsi_w").iter_rows(named=True):
         t = a["ticker"]
@@ -242,7 +246,7 @@ def check(store, client, bars_fn, now: datetime | None = None, notify=None) -> l
             sig, _ = crossed_up(resample(hourly, 4), MA4, now)
             if sig:
                 r = _open_leg(store, client, ticker=t, setup=sid, leg=1, arm_row=a, eq=eq, cash=cash, today=today,
-                              trigger="MM11 4h", notify=notify)
+                              trigger="MM11 4h", notify=notify, lev=allowed[t][0], settle=allowed[t][1])
                 if r and "skip" not in r:
                     cash -= r["amount"]
                     out.append(r)
@@ -250,7 +254,7 @@ def check(store, client, bars_fn, now: datetime | None = None, notify=None) -> l
             sig, _ = crossed_up(resample(hourly, 8), MA8, now)
             if sig:
                 r = _open_leg(store, client, ticker=t, setup=sid, leg=2, arm_row=a, eq=eq, cash=cash, today=today,
-                              trigger="MM20 8h", notify=notify)
+                              trigger="MM20 8h", notify=notify, lev=allowed[t][0], settle=allowed[t][1])
                 if r and "skip" not in r:
                     cash -= r["amount"]
                     out.append(r)
@@ -280,7 +284,7 @@ def reconcile(store, client, notify=None) -> None:
         if r["position_id"] and r["position_id"] not in positions:
             stopped = r["status"] == "open"
             px = r["stop_price"] if stopped else (r["exit_ref_price"] or r["stop_price"])
-            ret = (px / r["entry_fill"] - 1) * LEVERAGE if r["entry_fill"] else None
+            ret = (px / r["entry_fill"] - 1) * (r.get("leverage") or LEVERAGE) if r["entry_fill"] else None
             _upd(store, r["trade_id"], status="stopped" if stopped else "closed", exit_date=date.today(),
                  exit_ref_price=px, ret=ret, pnl=(r["amount"] or 0) * ret if ret is not None else None)
             if notify:
@@ -308,7 +312,7 @@ def breakeven(store, client, now: datetime | None = None, notify=None) -> list[s
             continue
         be = round(float(r["entry_fill"]), 4)
         try:
-            client.update_stop(r["position_id"], be, request_id=f"{r['trade_id']}-be")
+            client.update_stop(r["position_id"], be, request_id=f"{r['trade_id']}-be", trailing=True)
         except Exception as exc:  # noqa: BLE001 — tenta outra vez na hora seguinte
             log.warning("rsi_long_be_failed", ticker=r["ticker"], error=str(exc)[:200])
             if notify:

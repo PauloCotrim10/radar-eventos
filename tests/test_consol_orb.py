@@ -77,7 +77,7 @@ class FakeEtoro:
     def rates(self, ids):
         return {i: {"ask": self.price, "bid": self.price, "lastExecution": self.price, "date": "2026-12-02T15:00:00Z"} for i in ids}
 
-    def open_position(self, iid, d, amount, lev, stop, request_id, trailing):
+    def open_position(self, iid, d, amount, lev, stop, request_id, trailing=False, settlement="cfd"):
         self.orders[request_id] = (d, amount, lev, stop, trailing)
         return {"orderId": 77}
 
@@ -131,3 +131,22 @@ def test_check_skips_pinned_when_asked():
     co.arm(st, pl.DataFrame({"ticker": ["DV"], "close": [10.0], "range60": [0.03], "range20": [0.01], "adv20": [1e7],
                              "pinned": [True]}), SESSION)
     assert co.check(st, c, lambda t, s: _bars(s, 10.1, 9.9), now=NOW, skip_pinned=True) == []
+
+
+def test_breakout_against_trend_is_skipped():
+    co._SESSION_CACHE.clear()
+    st, c = Store(":memory:"), FakeEtoro(9.70)                    # rompe para BAIXO
+    co.arm(st, pl.DataFrame({"ticker": ["UPT"], "close": [10.0], "range60": [0.10], "range20": [0.02], "adv20": [1e7],
+                             "pinned": [False], "trend": ["ALTA"]}), SESSION)
+    assert co.check(st, c, lambda t, s: _bars(s, 10.1, 9.9), now=NOW) == []      # short contra a alta → não entra
+    c.price = 10.30                                                # rompe para CIMA (a favor) → entra
+    out = co.check(st, c, lambda t, s: _bars(s, 10.1, 9.9), now=NOW)
+    assert len(out) == 1 and out[0]["direction"] == "long"
+
+
+def test_rearm_replaces_session_list():
+    st = Store(":memory:")
+    row = lambda t: {"ticker": t, "close": 10.0, "range60": 0.1, "range20": 0.02, "adv20": 1e7, "pinned": False}  # noqa: E731
+    co.arm(st, pl.DataFrame([row("BOW"), row("PAG")]), SESSION)
+    co.arm(st, pl.DataFrame([row("PAG")]), SESSION)              # BOW saiu (não existe na eToro)
+    assert st.query("SELECT ticker FROM consol_armed")["ticker"].to_list() == ["PAG"]

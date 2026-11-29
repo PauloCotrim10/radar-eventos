@@ -248,7 +248,13 @@ class Radar:
         txt = rw.telegram_text(c, names, week_end or "última semana", threshold=rsi_long.ARM_RSI)
         armed = []
         if self.rsi_long_cfg().get("enabled") and not c.is_empty():
-            armed = rsi_long.arm(self.store, c, set(c.filter(pl.col("suspect"))["ticker"]))
+            from radar.trading.etoro_util import tradable
+            ok = {t for t, w in tradable(self._rsi_client(), c["ticker"].to_list()).items() if "long" in w}
+            gone = sorted(set(c["ticker"]) - ok)
+            c = c.filter(pl.col("ticker").is_in(list(ok)))
+            if gone:
+                txt += f"\nFora da eToro (não negociáveis, passa ao próximo): {', '.join(gone)}."
+            armed = rsi_long.arm(self.store, c, set(c.filter(pl.col("suspect"))["ticker"])) if not c.is_empty() else []
             if armed:
                 txt += f"\n➡️ {len(armed)} armadas na conta eToro DEMO (entrada automática pela MM11 de 4h)."
         self.send_system(txt)
@@ -304,6 +310,19 @@ class Radar:
             d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
                                  "AND ticker IN (SELECT unnest(?))", [_date.today() - _td(days=420), sorted(cs["ticker"])])
             cand = co.candidates(d)
+            from radar.technical import trend as tr
+            liq = (d.sort("date").group_by("ticker").tail(20).group_by("ticker")
+                   .agg(px=pl.col("close").last(), adv=(pl.col("close") * pl.col("volume")).mean())
+                   .filter((pl.col("px") >= 5) & (pl.col("adv") >= 5e6))["ticker"])
+            trends = tr.latest(d.filter(pl.col("ticker").is_in(liq)))   # tendência das ações líquidas (camada de swing)
+            self.store.execute("CREATE TABLE IF NOT EXISTS trend_state (ticker VARCHAR PRIMARY KEY, date DATE, trend VARCHAR, "
+                               "scale VARCHAR, state_m VARCHAR, state_l VARCHAR, z_m DOUBLE, z_l DOUBLE)")
+            self.store.upsert_df("trend_state", trends)
+            cand = cand.join(trends.select("ticker", "trend"), on="ticker", how="left")
+            if not cand.is_empty():   # só tickers que existem e se podem abrir na eToro ("move on")
+                from radar.trading.etoro_util import tradable
+                ok = set(tradable(self._rsi_client(), cand["ticker"].to_list()))
+                cand = cand.filter(pl.col("ticker").is_in(list(ok)))
             session = next_session(cand["date"].max()) if not cand.is_empty() else None
             armed = co.arm(self.store, cand, session, skip_pinned=bool(self.consol_cfg().get("skip_pinned"))) \
                 if session else cand
@@ -315,9 +334,9 @@ class Radar:
         if not armed.is_empty():
             names = dict(zip(cs["ticker"], cs["name"]))
             lines = [f"📦 <b>Consolidação contraída</b> — {armed.height} armadas para {session} (eToro DEMO; direção pelo "
-                     "ORB de 5 min até às 11:00 NY, 2x, stop móvel 10%)"]
+                     "ORB de 5 min, só a favor da tendência; 2x (ou 1x), stop móvel 10%)"]
             for r in armed.head(20).iter_rows(named=True):
-                lines.append(f"• {r['ticker']} {names.get(r['ticker'], '')[:28]} — faixa 20s {r['range20']:.1%}, "
+                lines.append(f"• {r['ticker']} {names.get(r['ticker'], '')[:28]} [{r.get('trend') or '?'}] — faixa 20s {r['range20']:.1%}, "
                              f"60s {r['range60']:.1%}" + (" ⚠️ salto e depois preso: OPA provável" if r.get("likely_deal")
                                                            else " ⚠️ preso (possível OPA)" if r["pinned"] else ""))
             self.send_system("\n".join(lines))

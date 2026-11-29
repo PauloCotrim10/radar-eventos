@@ -82,8 +82,8 @@ class FakeEtoro:
     def rates(self, ids):
         return {i: {"ask": 20.0, "lastExecution": 20.0, "date": "2026-12-02T17:05:00Z"} for i in ids}
 
-    def open_long(self, iid, amount, lev, stop, request_id):
-        self.orders[request_id] = {"amount": amount, "lev": lev, "stop": stop}
+    def open_position(self, iid, direction, amount, lev, stop, request_id, trailing=False, settlement="cfd"):
+        self.orders[request_id] = {"amount": amount, "lev": lev, "stop": stop, "settlement": settlement}
         self.credit -= amount
         return {"orderId": 500 + len(self.orders)}
 
@@ -162,7 +162,8 @@ class FakeBE(FakeEtoro):
         return {i: {"ask": self.price, "bid": self.price, "lastExecution": self.price, "date": "2026-12-02T17:05:00Z"}
                 for i in ids}
 
-    def update_stop(self, pid, rate, request_id=None):
+    def update_stop(self, pid, rate, request_id=None, trailing=False):
+        assert trailing                                         # o break-even mantém o stop MÓVEL
         self.stops.append((pid, rate))
 
 

@@ -249,7 +249,8 @@ paper_trading:
     min_adv: 2_000_000
     max_per_day: 5                  # os de maior gap
     position_pct: 0.05              # 5% do capital por short
-    stop_pct: 0.30                  # stop de compra GTC a +30%
+    stop_pct: 0.15                  # stop MÓVEL a +15% (eToro trailing; decisão 2026-11-29: mais curto, menor risco —
+                                    # no backtest de 27/11 o stop +15% rendeu metade do +30%, mas com perda máx. −18%)
     hold_sessions: 5                # recompra ao fecho (MOC) da 5.ª sessão
                                     # shortable: eToro = leverageConfigs com direção "short" em CFD; Alpaca = easy-to-borrow
   starting_capital: 100_000

@@ -21,7 +21,7 @@ from radar.core.logging import get_logger
 log = get_logger("paper.short_fade")
 STRATEGY = "short_fade"
 DEFAULTS = {"min_gap": 0.10, "min_vol_x": 3.0, "min_price": 5.0, "min_adv": 2e6, "max_per_day": 5,
-            "position_pct": 0.05, "stop_pct": 0.30, "hold_sessions": 5}
+            "position_pct": 0.05, "stop_pct": 0.15, "hold_sessions": 5}   # stop 15% MÓVEL (decisão 2026-11-29)
 
 TRADE_SCHEMA = {"trade_id": pl.Utf8, "strategy": pl.Utf8, "broker": pl.Utf8, "ticker": pl.Utf8, "side": pl.Utf8,
                 "qty": pl.Int64, "amount": pl.Float64, "entry_date": pl.Date, "ref_price": pl.Float64,

@@ -57,6 +57,7 @@ now = datetime.now(timezone.utc)
 
 sh_trades, sh_curve, sh_intents = load("shadow_trades"), load("shadow_curve"), load("shadow_intents")
 c_armed, c_trades, r_armed, r_trades = load("consol_armed"), load("consol_trades"), load("rsi_armed"), load("rsi_trades")
+trends = load("trend_state")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
                 "Shadow (técnico)", "Consolidação e RSI", "🔥 Rank global"])
@@ -272,7 +273,8 @@ with tabs[9]:
     st.error("eToro DEMO / VIRTUAL — NÃO É DINHEIRO REAL")
     st.subheader("Consolidação contraída → direção pelo ORB (stop móvel 10%)")
     st.caption("Armadas depois do fecho para a sessão seguinte: faixa de 20 sessões ≤ 5%, de 60 ≤ 15% e a contrair. "
-               "Durante a sessão, a cada minuto: rompe a máxima da 1.ª barra de 5 min → LONG; a mínima → SHORT. "
+               "Durante a sessão, a cada minuto: rompe a máxima da 1.ª barra de 5 min → LONG; a mínima → SHORT — só a "
+               "favor da tendência (trend: ALTA só long, BAIXA só short, LATERAL os dois). "
                "⚠️ = preço preso (faixa de 60 sessões < 6%), padrão típico de OPA pendente.")
     if c_armed.is_empty():
         st.info("Ainda sem ações armadas (a lista é feita às 19:50 de NY nos dias úteis e a cada arranque do radar).")
@@ -290,7 +292,9 @@ with tabs[9]:
         c[0].metric("Armadas para " + str(last), a.height)
         c[1].metric("Presas (possível OPA)", int(a["pinned"].sum()))
         c[2].metric("Já entraram", a.filter(pl.col("status").is_not_null()).height)
-        st.dataframe(a.select("ticker", "nome", "close", "range20", "range60", "adv20", "aviso", "estado"),
+        if "trend" not in a.columns:
+            a = a.with_columns(trend=pl.lit(None, pl.Utf8))
+        st.dataframe(a.select("ticker", "nome", "trend", "close", "range20", "range60", "adv20", "aviso", "estado"),
                      use_container_width=True, hide_index=True,
                      column_config={"range20": st.column_config.NumberColumn("faixa 20s", format="percent"),
                                     "range60": st.column_config.NumberColumn("faixa 60s", format="percent"),
@@ -327,7 +331,7 @@ with tabs[10]:
                "⚠️ É uma ordenação para vigilância, NÃO um sinal validado nem aconselhamento.")
     days = st.slider("Sinais de eventos dos últimos N dias", 3, 60, 14, key="gr_days")
     lay = gr.layers(signals, ranking, r_armed, c_armed, watch,
-                    gr.open_positions_from(r_trades, c_trades, paper), now=now, days=days)
+                    gr.open_positions_from(r_trades, c_trades, paper), now=now, days=days, trends=trends)
     g = gr.rank(lay, names, top=100)
     if g.is_empty():
         st.info("Sem ações sob vigilância.")

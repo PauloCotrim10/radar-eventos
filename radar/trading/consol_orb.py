@@ -12,8 +12,11 @@ stop alargado; pequenas posições e swing alargado; trailing stop de 10% para i
 2. DIREÇÃO (dias úteis, A CADA MINUTO das 9:36 às 15:55 NY — "fica atento ao ORB; assim que sair desse range marca a
    trend; entra assim que passar"): faixa de abertura = 1.ª barra de 5 min (Massive, guardada na sessão); cotação eToro
    acima da máxima → LONG; abaixo da mínima → SHORT (só o 1.º rompimento do dia conta).
-3. POSIÇÃO: CFD 2x, stop MÓVEL (trailing) a 10% do preço de entrada (a eToro arrasta-o), risco 0,5% do capital
-   (margem 2,5%). Sem limite de posições — só a caixa. Uma posição por ticker de cada vez. Sai só pelo stop móvel.
+3. POSIÇÃO: CFD 2x (se a eToro não permitir 2x nesse sentido → 1x; ver radar/trading/etoro_util.py), stop MÓVEL
+   (trailing) a 10% do preço de entrada (a eToro arrasta-o), risco 0,5% do capital (margem 2,5% a 2x, 5% a 1x).
+   Tickers que não existem na eToro não são armados nem tentados ("move on").
+4. TENDÊNCIA (radar/technical/trend.py): só entra a favor dela — long não entra com tendência em BAIXA, short não
+   entra com tendência em ALTA; LATERAL aceita os dois sentidos. Sem limite de posições — só a caixa. Uma posição por ticker de cada vez. Sai só pelo stop móvel.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ import polars as pl
 
 from radar.core.logging import get_logger
 from radar.paper.brokers import nyse_open
+from radar.technical.trend import allows as trend_allows
+from radar.trading.etoro_util import margin_for, tradable
 
 log = get_logger("trading.consol_orb")
 NY = ZoneInfo("America/New_York")
@@ -40,6 +45,7 @@ CREATE TABLE IF NOT EXISTS consol_armed (
     session DATE, ticker VARCHAR, close DOUBLE, range60 DOUBLE, range20 DOUBLE, adv20 DOUBLE, pinned BOOLEAN,
     created_at TIMESTAMPTZ, PRIMARY KEY (session, ticker)
 );
+ALTER TABLE consol_armed ADD COLUMN IF NOT EXISTS trend VARCHAR;   -- ALTA | BAIXA | LATERAL (radar/technical/trend.py)
 CREATE TABLE IF NOT EXISTS consol_trades (
     trade_id VARCHAR PRIMARY KEY,      -- ticker|sessão
     ticker VARCHAR, session DATE, direction VARCHAR, orh DOUBLE, orl DOUBLE, pinned BOOLEAN,
@@ -85,8 +91,11 @@ def arm(store, cand: pl.DataFrame, session: date, skip_pinned: bool = False) -> 
     c = cand.filter(~pl.col("pinned")) if skip_pinned else cand
     if c.is_empty():
         return c
-    rows = c.select("ticker", "close", "range60", "range20", "adv20", "pinned").with_columns(
+    if "trend" not in c.columns:
+        c = c.with_columns(trend=pl.lit(None, pl.Utf8))
+    rows = c.select("ticker", "close", "range60", "range20", "adv20", "pinned", "trend").with_columns(
         session=pl.lit(session), created_at=pl.lit(datetime.now(timezone.utc)))
+    store.execute("DELETE FROM consol_armed WHERE session = ?", [session])   # a lista da sessão é substituída por inteiro
     store.upsert_df("consol_armed", rows)
     return c
 
@@ -138,9 +147,9 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
     ok = _SESSION_CACHE.setdefault(("elig", session), {})
     missing = [t for t in armed["ticker"].to_list() if t not in ok]
     if missing:
-        el = allowed(client, missing)
+        el = tradable(client, missing)
         for t in missing:
-            ok[t] = el.get(t, set())
+            ok[t] = el.get(t, {})            # {} = não existe / não negociável → passa ao próximo
     ranges = _SESSION_CACHE.setdefault(("orb", session), {})
     todo = []
     for a in armed.iter_rows(named=True):
@@ -171,19 +180,22 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
         d = direction(float(px), *orng)
         if d is None or d not in ok[t]:
             continue
-        amount = round(eq * RISK_PCT / (LEVERAGE * TRAIL_PCT), 2)
+        if not trend_allows(a.get("trend"), d):      # "trend is your friend": rompimento contra a tendência não entra
+            continue
+        lev, settle = ok[t][d]
+        amount = margin_for(eq, RISK_PCT, lev, TRAIL_PCT)
         if amount > cash - CASH_BUFFER * eq:
             log.info("consol_no_cash", ticker=t)
             continue
         fill_ref = float((q.get("ask") or px) if d == "long" else (q.get("bid") or px))
         stop = round(fill_ref * (1 - TRAIL_PCT) if d == "long" else fill_ref * (1 + TRAIL_PCT), 4)
         tid = f"{t}|{session}"
-        res = client.open_position(iid, d, amount, LEVERAGE, stop, request_id=tid, trailing=True) or {}
+        res = client.open_position(iid, d, amount, lev, stop, request_id=tid, trailing=True, settlement=settle) or {}
         oid = res.get("orderId")
         store.upsert_df("consol_trades", pl.DataFrame([{
             "trade_id": tid, "ticker": t, "session": session, "direction": d, "orh": orng[0], "orl": orng[1],
             "pinned": bool(a["pinned"]), "status": "submitted", "instrument_id": iid, "amount": amount,
-            "leverage": LEVERAGE, "ref_price": fill_ref, "stop_price": stop,
+            "leverage": lev, "ref_price": fill_ref, "stop_price": stop,
             "entry_order_id": str(oid) if oid else None, "updated_at": datetime.now(timezone.utc)}]))
         cash -= amount
         out.append({"ticker": t, "direction": d, "amount": amount, "ref_price": fill_ref, "stop": stop})
@@ -191,7 +203,8 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
             warn = "\n⚠️ preço preso há 60 sessões (faixa < 6%) — possível OPA pendente" if a["pinned"] else ""
             notify(f"{'🟢' if d == 'long' else '🔻'} <b>{LABEL}</b> — {d.upper()} {t} (consolidação + ORB: rompeu "
                    f"{'acima' if d == 'long' else 'abaixo'} de ${orng[0] if d == 'long' else orng[1]:.2f} às "
-                   f"{ny:%H:%M} NY), 2x: margem ${amount:,.0f} (exposição ${amount * LEVERAGE:,.0f}) @ ~${fill_ref:.2f}, "
+                   f"{ny:%H:%M} NY), {lev}x{' (ação real)' if settle == 'real' else ''}: margem ${amount:,.0f} "
+                   f"(exposição ${amount * lev:,.0f}) @ ~${fill_ref:.2f}, "
                    f"stop móvel 10% (início ${stop:.2f}).{warn}")
     return out
 
