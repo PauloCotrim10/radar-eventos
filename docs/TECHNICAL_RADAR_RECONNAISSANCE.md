@@ -206,3 +206,14 @@ Resultados (custos ×1, treino / validação; S&P 500 TR +35,6% / +14,6%):
 - Eventos ao vivo: 13F top/consenso da tabela `signals`. PEAD ao vivo precisa da FINNHUB_API_KEY (em falta).
 - Passar a ordens Demo exige o OK explícito do utilizador (`execution.demo_order_writes: true`) e a fase D
   (gateway com idempotência, reconciliação e interruptor de emergência) — ainda não construída.
+
+## 13. TA001 ORB_5M intradiário (2026-11-29) — `radar/technical/intraday.py`, `reports/orb_2026-11-29.md`
+
+Barras de 5 min (Massive), 100 ações do S&P 500 mais líquidas antes de 2024-01-02, 2024-01 → 2025-11 (teste já usado).
+Regras pré-registadas: OR = 1.ª barra; RVOL ≥ 1,5× sazonal; fecho > ORH até às 11:00; entrada na barra seguinte; stop ORL;
+alvo 2R; saída 15:55. Variante `+STATE` (véspera: ALTA média ou CONSOLIDAÇÃO curta, sem BAIXA longa).
+- Trade a trade: treino R −0,07 (t −2,9), validação +0,04 (t 1,5, IC inclui 0). Com estado: −0,12 / −0,03 (pior).
+- Carteira com a política: −7,7% / −8,0% (paragem de DD aos 8%); com estado −4,9% / −3,7%. S&P 500 TR +28,7% / +14,6%.
+- Porquê: a faixa de 5 min é estreita (~0,3–0,5% do preço) → cada R vale poucos pontos-base e o custo fixo de $1 por
+  ordem numa posição de ~$4 400 (≈ 4,5 pb ida e volta) come a pequena vantagem bruta.
+- Conclusão: TA001 **não passa**. Os 10 plugins pedidos na Fase B estão agora todos testados; nenhum confirmado.
