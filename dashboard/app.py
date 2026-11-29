@@ -168,7 +168,19 @@ with tabs[4]:
 with tabs[5]:
     st.subheader("Paper trading — short de gaps após pico de volume (simulação)")
     if paper.is_empty():
-        st.info("Ainda sem operações. Precisa das chaves DEMO do eToro (ou PAPER da Alpaca) no .env.")
+        _s = settings()
+        _pc = _s.get("paper_trading.short_fade", {}) or {}
+        _broker = _pc.get("broker", "etoro")
+        _keys = (bool(_s.secrets.etoro_api_key and _s.secrets.etoro_user_key) if _broker == "etoro"
+                 else bool(_s.secrets.alpaca_api_key and _s.secrets.alpaca_secret))
+        if not _pc.get("enabled"):
+            st.info("Paper trading desligado em config.yaml (paper_trading.short_fade.enabled).")
+        elif not _keys:
+            st.warning(f"Faltam as chaves {'DEMO do eToro' if _broker == 'etoro' else 'PAPER da Alpaca'} no .env.")
+        else:
+            st.info(f"Ligado à conta {'eToro DEMO' if _broker == 'etoro' else 'Alpaca PAPER'} (virtual). Ainda sem "
+                    "operações: as entradas são às 9:31 de Nova Iorque, nos dias úteis, quando uma ação da lista de "
+                    "vigilância abre com subida ≥ 10%.")
     else:
         cl = paper.filter(pl.col("pnl").is_not_null()).sort("exit_date")
         c = st.columns(4)
