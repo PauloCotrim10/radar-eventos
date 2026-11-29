@@ -103,8 +103,8 @@ def build_scheduler(radar) -> BlockingScheduler:
                       id="consol:arm")
         sched.add_job(radar.consol_arm, id="consol:arm_startup",
                       next_run_time=datetime.now(sched.timezone) + timedelta(minutes=6))
-        sched.add_job(radar.consol_step, CronTrigger(day_of_week="mon-fri", hour="9-10", minute="*/5", timezone=ny),
-                      args=["check"], id="consol:check", misfire_grace_time=120)
+        sched.add_job(radar.consol_step, CronTrigger(day_of_week="mon-fri", hour="9-15", minute="*", timezone=ny),
+                      args=["check"], id="consol:check", misfire_grace_time=50)   # ORB vigiado a cada minuto
         sched.add_job(radar.consol_step, CronTrigger(day_of_week="mon-fri", hour="10-16", minute=12, timezone=ny),
                       args=["reconcile"], id="consol:reconcile")
     if "altdata" in radar.modules:  # App Store + patentes, uma vez por dia

@@ -425,4 +425,4 @@ Objetivo: muitas posições pequenas que apanhem movimentos muito grandes (seman
   de posições (só a caixa), uma por ticker; sai só pelo stop móvel. Código: `radar/trading/consol_orb.py`.
 - ⚠️ Ações "presas" (faixa de 60 sessões < 6%) — e sobretudo as que ficaram presas depois de um salto — são quase
   sempre **OPAs anunciadas** (preço colado ao valor da oferta): pouco espaço para subir e risco de queda com gap se o
-  negócio falhar. **Excluídas** (decisão do utilizador, 29/11; `consol_orb.skip_pinned: true`).
+  negócio falhar. **Incluídas** com aviso (decisão do utilizador, 29/11); `consol_orb.skip_pinned: true` exclui-as.

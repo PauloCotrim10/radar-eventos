@@ -261,7 +261,8 @@ def export_dashboard(radar, out_dir=None, now: datetime | None = None) -> dict:
         "tickers": st.query("SELECT ticker, name, cap_bucket, sector, market_cap, liquid, last_price, "
                             "avg_dollar_volume_20d FROM tickers WHERE cap_bucket IS NOT NULL OR type = 'ETF'"),
     }
-    for name in ("shadow_trades", "shadow_curve", "shadow_intents"):   # modo shadow (tabelas criadas no 1.º run)
+    for name in ("shadow_trades", "shadow_curve", "shadow_intents", "consol_armed", "consol_trades",
+                 "rsi_armed", "rsi_trades"):   # modo shadow (tabelas criadas no 1.º run)
         try:
             tables[name] = st.query(f"SELECT * FROM {name}")
         except Exception:  # noqa: BLE001

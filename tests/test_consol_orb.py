@@ -94,6 +94,7 @@ def _bars(session, orh, orl):
 
 @pytest.mark.parametrize("price,d,stop", [(10.30, "long", 9.27), (9.70, "short", 10.67)])
 def test_check_opens_in_breakout_direction_with_trailing_stop(price, d, stop):
+    co._SESSION_CACHE.clear()
     st, c, msgs = Store(":memory:"), FakeEtoro(price), []
     co.arm(st, pl.DataFrame({"ticker": ["BOW"], "close": [10.0], "range60": [0.03], "range20": [0.01], "adv20": [1e7],
                              "pinned": [True]}), SESSION)
@@ -110,17 +111,22 @@ def test_check_opens_in_breakout_direction_with_trailing_stop(price, d, stop):
     assert st.one("SELECT status FROM consol_trades")[0] == "stopped"
 
 
-def test_no_entry_inside_range_or_after_11():
+def test_no_entry_inside_range_enters_later_in_session_not_after_close():
+    co._SESSION_CACHE.clear()
     st, c = Store(":memory:"), FakeEtoro(10.0)
     co.arm(st, pl.DataFrame({"ticker": ["X"], "close": [10.0], "range60": [0.1], "range20": [0.02], "adv20": [1e7],
                              "pinned": [False]}), SESSION)
     assert co.check(st, c, lambda t, s: _bars(s, 10.1, 9.9), now=NOW) == []
     c.price = 11.0
-    late = datetime(2026, 12, 2, 16, 30, tzinfo=timezone.utc)   # 11:30 NY
-    assert co.check(st, c, lambda t, s: _bars(s, 10.1, 9.9), now=late) == []
+    after = datetime(2026, 12, 2, 20, 57, tzinfo=timezone.utc)  # 15:57 NY → já não entra
+    assert co.check(st, c, lambda t, s: _bars(s, 10.1, 9.9), now=after) == []
+    late = datetime(2026, 12, 2, 18, 30, tzinfo=timezone.utc)   # 13:30 NY → rompimento a meio do dia: entra
+    out = co.check(st, c, lambda t, s: _bars(s, 10.1, 9.9), now=late)
+    assert len(out) == 1 and out[0]["direction"] == "long"
 
 
 def test_check_skips_pinned_when_asked():
+    co._SESSION_CACHE.clear()
     st, c = Store(":memory:"), FakeEtoro(10.30)
     co.arm(st, pl.DataFrame({"ticker": ["DV"], "close": [10.0], "range60": [0.03], "range20": [0.01], "adv20": [1e7],
                              "pinned": [True]}), SESSION)

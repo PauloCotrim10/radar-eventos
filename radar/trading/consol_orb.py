@@ -7,10 +7,11 @@ stop alargado; pequenas posições e swing alargado; trailing stop de 10% para i
 1. ARMAR (dias úteis 19:50 NY, depois dos preços do dia): ações ordinárias líquidas (preço ≥ $5, volume médio 20
    sessões ≥ $5M) com faixa de 20 sessões ≤ 5%, faixa de 60 ≤ 15% e a contrair (faixa 20 ≤ 0,6 × faixa 60, ou presa)
    → armadas para a sessão seguinte (`consol_armed`).
-   "Preso" (faixa de 60 sessões < 6%): padrão típico de OPA pendente (preço colado ao valor da oferta) — EXCLUÍDO
-   (decisão do utilizador, 2026-11-29; `consol_orb.skip_pinned` em config).
-2. DIREÇÃO (dias úteis, a cada 5 min das 9:40 às 11:00 NY): faixa de abertura = 1.ª barra de 5 min (Massive);
-   cotação eToro acima da máxima → LONG; abaixo da mínima → SHORT (só o 1.º rompimento do dia conta).
+   "Preso" (faixa de 60 sessões < 6%): padrão típico de OPA pendente (preço colado ao valor da oferta) — INCLUÍDO com
+   aviso (decisão final do utilizador, 2026-11-29; `consol_orb.skip_pinned: true` em config exclui-os).
+2. DIREÇÃO (dias úteis, A CADA MINUTO das 9:36 às 15:55 NY — "fica atento ao ORB; assim que sair desse range marca a
+   trend; entra assim que passar"): faixa de abertura = 1.ª barra de 5 min (Massive, guardada na sessão); cotação eToro
+   acima da máxima → LONG; abaixo da mínima → SHORT (só o 1.º rompimento do dia conta).
 3. POSIÇÃO: CFD 2x, stop MÓVEL (trailing) a 10% do preço de entrada (a eToro arrasta-o), risco 0,5% do capital
    (margem 2,5%). Sem limite de posições — só a caixa. Uma posição por ticker de cada vez. Sai só pelo stop móvel.
 """
@@ -30,7 +31,8 @@ NY = ZoneInfo("America/New_York")
 LEVERAGE, TRAIL_PCT, RISK_PCT, CASH_BUFFER = 2, 0.10, 0.005, 0.02
 MIN_PRICE, MIN_ADV, PINNED_RANGE = 5.0, 5e6, 0.06
 MAX_RANGE20, MAX_RANGE60, CONTRACTION, DEAL_JUMP = 0.05, 0.15, 0.6, 0.25
-ENTRY_UNTIL = time(11, 0)
+ENTRY_FROM, ENTRY_UNTIL = time(9, 36), time(15, 55)
+_SESSION_CACHE: dict = {}          # (tipo, sessão) → faixas de abertura e elegibilidade já obtidas nesse dia
 LABEL = "eToro DEMO / VIRTUAL"
 
 SCHEMA_SQL = """
@@ -121,7 +123,7 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
     now = now or datetime.now(timezone.utc)
     ensure(store)
     ny = now.astimezone(NY)
-    if not nyse_open(now) or not (time(9, 35) <= ny.time() <= ENTRY_UNTIL):
+    if not nyse_open(now) or not (ENTRY_FROM <= ny.time() <= ENTRY_UNTIL):
         return []
     session = ny.date()
     armed = store.query("SELECT * FROM consol_armed WHERE session = ?" + (" AND NOT pinned" if skip_pinned else ""),
@@ -133,20 +135,36 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
     armed = armed.filter(~pl.col("ticker").is_in(list(busy)))
     if armed.is_empty():
         return []
+    ok = _SESSION_CACHE.setdefault(("elig", session), {})
+    missing = [t for t in armed["ticker"].to_list() if t not in ok]
+    if missing:
+        el = allowed(client, missing)
+        for t in missing:
+            ok[t] = el.get(t, set())
+    ranges = _SESSION_CACHE.setdefault(("orb", session), {})
+    todo = []
+    for a in armed.iter_rows(named=True):
+        t = a["ticker"]
+        if not ok.get(t):
+            continue
+        if t not in ranges:
+            orng = opening_range(bars5_fn(t, session), session)
+            if not orng:
+                continue                    # a 1.ª barra de 5 min ainda não está disponível
+            ranges[t] = orng
+        iid = client.instrument_id(t)
+        if iid:
+            todo.append((a, t, iid))
+    if not todo:
+        return []
+    quotes = client.rates([iid for _, _, iid in todo])          # um só pedido para todas as cotações
     p = client.portfolio()
     cash = float(p.get("credit") or 0)
     eq = cash + sum(float(x.get("amount") or 0) for x in p.get("positions") or []) + float(p.get("unrealizedPnL") or 0)
-    ok = allowed(client, armed["ticker"].to_list())
     out = []
-    for a in armed.iter_rows(named=True):
-        t = a["ticker"]
-        if t not in ok:
-            continue
-        orng = opening_range(bars5_fn(t, session), session)
-        if not orng:
-            continue
-        iid = client.instrument_id(t)
-        q = (client.rates([iid]).get(iid) or {}) if iid else {}
+    for a, t, iid in todo:
+        orng = ranges[t]
+        q = quotes.get(iid) or {}
         px = q.get("lastExecution") or q.get("ask")
         if not px or str(q.get("date", ""))[:10] != session.isoformat():
             continue
@@ -171,10 +189,10 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
         out.append({"ticker": t, "direction": d, "amount": amount, "ref_price": fill_ref, "stop": stop})
         if notify:
             warn = "\n⚠️ preço preso há 60 sessões (faixa < 6%) — possível OPA pendente" if a["pinned"] else ""
-            notify(f"{'🟢' if d == 'long' else '🔻'} <b>{LABEL}</b> — {d.upper()} {t} (consolidação + ORB: "
-                   f"{'acima' if d == 'long' else 'abaixo'} de ${orng[0] if d == 'long' else orng[1]:.2f}), 2x: margem "
-                   f"${amount:,.0f} (exposição ${amount * LEVERAGE:,.0f}) @ ~${fill_ref:.2f}, stop móvel 10% "
-                   f"(início ${stop:.2f}).{warn}")
+            notify(f"{'🟢' if d == 'long' else '🔻'} <b>{LABEL}</b> — {d.upper()} {t} (consolidação + ORB: rompeu "
+                   f"{'acima' if d == 'long' else 'abaixo'} de ${orng[0] if d == 'long' else orng[1]:.2f} às "
+                   f"{ny:%H:%M} NY), 2x: margem ${amount:,.0f} (exposição ${amount * LEVERAGE:,.0f}) @ ~${fill_ref:.2f}, "
+                   f"stop móvel 10% (início ${stop:.2f}).{warn}")
     return out
 
 

@@ -278,4 +278,4 @@ rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eT
 
 consol_orb:                          # consolidação contraída → direção pelo ORB → CFD 2x com stop MÓVEL 10% (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py
-  skip_pinned: true                  # decisão 2026-11-29: excluir; true = não armar ações "presas" (faixa 60 sessões < 6%: típico de OPA pendente)
+  skip_pinned: false                 # decisão final 2026-11-29: INCLUIR as presas (com aviso); true = não armar ações "presas" (faixa 60 sessões < 6%: típico de OPA pendente)

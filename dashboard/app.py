@@ -56,9 +56,10 @@ names = dict(zip(tickers["ticker"], tickers["name"])) if not tickers.is_empty() 
 now = datetime.now(timezone.utc)
 
 sh_trades, sh_curve, sh_intents = load("shadow_trades"), load("shadow_curve"), load("shadow_intents")
+c_armed, c_trades, r_armed, r_trades = load("consol_armed"), load("consol_trades"), load("rsi_armed"), load("rsi_trades")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
-                "Shadow (técnico)"])
+                "Shadow (técnico)", "Consolidação e RSI"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -264,4 +265,54 @@ with tabs[8]:
         st.markdown("**Intenções de ordem (NÃO enviadas)**")
         st.dataframe(sh_intents.sort("created_at", descending=True).select(
             "for_open", "ticker", "strategy_id", "side", "qty", "ref_price", "stop", "risk_usd", "notional", "sent"),
+            use_container_width=True, hide_index=True)
+
+# ------------------------------------------------------------------------------------------ consolidação e RSI
+with tabs[9]:
+    st.error("eToro DEMO / VIRTUAL — NÃO É DINHEIRO REAL")
+    st.subheader("Consolidação contraída → direção pelo ORB (stop móvel 10%)")
+    st.caption("Armadas depois do fecho para a sessão seguinte: faixa de 20 sessões ≤ 5%, de 60 ≤ 15% e a contrair. "
+               "Durante a sessão, a cada minuto: rompe a máxima da 1.ª barra de 5 min → LONG; a mínima → SHORT. "
+               "⚠️ = preço preso (faixa de 60 sessões < 6%), padrão típico de OPA pendente.")
+    if c_armed.is_empty():
+        st.info("Ainda sem ações armadas (a lista é feita às 19:50 de NY nos dias úteis e a cada arranque do radar).")
+    else:
+        last = c_armed["session"].max()
+        a = c_armed.filter(pl.col("session") == last).sort("range20").with_columns(
+            nome=pl.col("ticker").replace_strict(names, default=""),
+            aviso=pl.when(pl.col("pinned")).then(pl.lit("⚠️ preso (possível OPA)")).otherwise(pl.lit("")))
+        tr = c_trades.filter(pl.col("session") == last).select("ticker", "direction", "status") if not c_trades.is_empty() \
+            else pl.DataFrame(schema={"ticker": pl.Utf8, "direction": pl.Utf8, "status": pl.Utf8})
+        a = a.join(tr, on="ticker", how="left").with_columns(
+            estado=pl.when(pl.col("status").is_null()).then(pl.lit("à espera do rompimento"))
+            .otherwise(pl.col("direction").str.to_uppercase() + " · " + pl.col("status")))
+        c = st.columns(3)
+        c[0].metric("Armadas para " + str(last), a.height)
+        c[1].metric("Presas (possível OPA)", int(a["pinned"].sum()))
+        c[2].metric("Já entraram", a.filter(pl.col("status").is_not_null()).height)
+        st.dataframe(a.select("ticker", "nome", "close", "range20", "range60", "adv20", "aviso", "estado"),
+                     use_container_width=True, hide_index=True,
+                     column_config={"range20": st.column_config.NumberColumn("faixa 20s", format="percent"),
+                                    "range60": st.column_config.NumberColumn("faixa 60s", format="percent"),
+                                    "adv20": st.column_config.NumberColumn("volume/dia ($)", format="compact"),
+                                    "close": st.column_config.NumberColumn("fecho", format="$%.2f")})
+    if not c_trades.is_empty():
+        st.markdown("**Posições da consolidação + ORB**")
+        st.dataframe(c_trades.sort("session", descending=True).select(
+            "session", "ticker", "direction", "status", "orh", "orl", "ref_price", "stop_price", "amount", "entry_fill", "note"),
+            use_container_width=True, hide_index=True)
+
+    st.subheader("RSI semanal < 24 → long em 2 pernas (MM11 4h / MM20 8h)")
+    if r_armed.is_empty():
+        st.info("Ainda sem ações armadas.")
+    else:
+        today = datetime.now(timezone.utc).date()
+        ra = r_armed.filter(pl.col("expires") >= today).sort("arm_week").group_by("ticker").last().sort("rsi_w").with_columns(
+            nome=pl.col("ticker").replace_strict(names, default=""))
+        st.dataframe(ra.select("ticker", "nome", "rsi_w", "close", "arm_week", "expires"), use_container_width=True,
+                     hide_index=True, column_config={"rsi_w": st.column_config.NumberColumn("RSI semanal", format="%.1f")})
+    if not r_trades.is_empty():
+        st.markdown("**Pernas abertas / fechadas**")
+        st.dataframe(r_trades.sort("entry_date", descending=True).select(
+            "ticker", "leg", "trigger", "status", "entry_date", "ref_price", "entry_fill", "stop_price", "amount", "ret", "note"),
             use_container_width=True, hide_index=True)

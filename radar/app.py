@@ -258,8 +258,11 @@ class Radar:
         return self.s.get("rsi_weekly_long", {}) or {}
 
     def _rsi_client(self):
-        from radar.sources.etoro import EtoroDemo
-        return EtoroDemo(self.s.secrets.etoro_api_key, self.s.secrets.etoro_user_key)
+        """Cliente eToro DEMO persistente (guarda os IDs dos instrumentos entre verificações)."""
+        if getattr(self, "_etoro_demo", None) is None:
+            from radar.sources.etoro import EtoroDemo
+            self._etoro_demo = EtoroDemo(self.s.secrets.etoro_api_key, self.s.secrets.etoro_user_key)
+        return self._etoro_demo
 
     def rsi_long_step(self, step: str) -> None:
         """Verificação (entradas MM11 4h / reforços MM20 8h) ou reconciliação na conta eToro DEMO."""
