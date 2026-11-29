@@ -83,6 +83,19 @@ def build_scheduler(radar) -> BlockingScheduler:
         # depois dos preços do dia (23:15 Lisboa ≈ 18:15 NY) e da lista do short de gaps (19:30 NY)
         sched.add_job(radar.shadow_run, CronTrigger(day_of_week="mon-fri", hour=19, minute=45,
                                                     timezone="America/New_York"), id="shadow:run")
+    # RSI semanal < 20: sexta depois dos preços do dia (23:15 Lisboa) e sábado de manhã (recupera se o PC dormiu)
+    sched.add_job(radar.rsi_weekly_scan, CronTrigger(day_of_week="fri", hour=23, minute=50), id="rsi_weekly:fri")
+    sched.add_job(radar.rsi_weekly_scan, CronTrigger(day_of_week="sat", hour=10, minute=0), id="rsi_weekly:sat")
+    if radar.rsi_long_cfg().get("enabled"):   # execução na eToro DEMO (2x, stop −10%), decisão do utilizador 2026-11-29
+        ny = "America/New_York"
+        sched.add_job(radar.rsi_long_step, CronTrigger(day_of_week="mon-fri", hour=9, minute=35, timezone=ny),
+                      args=["enter"], id="rsi_long:enter", misfire_grace_time=600)
+        sched.add_job(radar.rsi_long_step, CronTrigger(day_of_week="mon-fri", hour=9, minute=40, timezone=ny),
+                      args=["exit"], id="rsi_long:exit", misfire_grace_time=600)
+        sched.add_job(radar.rsi_long_step, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=7, timezone=ny),
+                      args=["reconcile"], id="rsi_long:reconcile_intraday")
+        sched.add_job(radar.rsi_long_step, CronTrigger(day_of_week="mon-fri", hour=16, minute=20, timezone=ny),
+                      args=["reconcile"], id="rsi_long:reconcile")
     if "altdata" in radar.modules:  # App Store + patentes, uma vez por dia
         sched.add_job(radar.run_altdata, CronTrigger(hour=7, minute=5), id="module:altdata")
     # resumos (Lisboa) e export para o dashboard

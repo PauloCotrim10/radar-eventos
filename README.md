@@ -399,3 +399,16 @@ headless (`.streamlit/config.toml`) para não ficar parado na pergunta de email 
 - **Shadow** (`technical.shadow` em config.yaml): a política oficial com filtro de estado corre todos os dias úteis às
   19:45 NY, sem enviar ordens; resultados no Telegram e no separador "Shadow (técnico)" do dashboard.
   DEMO / VIRTUAL — NÃO É DINHEIRO REAL. Ordens Demo só com OK explícito (`execution.demo_order_writes`).
+
+### RSI semanal < 20 → long na eToro DEMO (29/11/2026, decisão do utilizador)
+
+- Análise: sexta 23:50 e sábado 10:00 (Lisboa) — ações ordinárias com preço ≥ $5 e volume ≥ $10M/dia cujo RSI(14)
+  semanal (semanas completas) está abaixo de 20; alerta no Telegram. Tickers com queda de um dia ≤ −35% nas últimas
+  26 semanas são marcados como possível cisão (a Massive não ajusta cisões) e NÃO são abertos.
+- Execução automática na conta eToro **DEMO** (`rsi_weekly_long.enabled` em config.yaml; `radar/trading/rsi_long.py`):
+  long CFD **2x**, stop **−10%** (stopLossRate na eToro), risco **0,5%** do capital por trade (margem ≈ 2,5%,
+  exposição ≈ 5%), máx. 10 posições, sem reforço; entrada 9:35 NY na sessão seguinte ao sinal, saída quando o RSI
+  semanal volta a ≥ 50 ou ao fim de 26 semanas; alertas no Telegram em cada abertura, stop, rejeição e fecho.
+- Histórico 2022–26 (`radar/technical/rsi_weekly.py`): 285 sinais, média +2,4%/trade a 1x (t 1,5), mediana −10%,
+  68% saem pelo stop, 2026 negativo; SPY +3,9% nos mesmos períodos. Exceção à política geral registada em
+  `config/trading_policy.yaml → exceptions.rsi_weekly_long`.

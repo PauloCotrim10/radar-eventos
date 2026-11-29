@@ -95,6 +95,16 @@ class EtoroDemo:
                 "stopLossRate": round(stop_rate, 4), "stopLossType": "fixed"}
         return self._req("POST", "/api/v2/trading/execution/demo/orders", self.trade_limiter, request_id=request_id, json=body)
 
+    def open_long(self, instrument_id: int, amount_usd: float, leverage: int, stop_rate: float, request_id: str) -> dict:
+        """Long em CFD com alavancagem (docs: transaction "buy"; leverage > 1 exige stopLossRate).
+        `amount_usd` é a MARGEM investida; a exposição é amount × leverage."""
+        if leverage < 1 or not stop_rate or stop_rate <= 0:
+            raise SourceError("etoro", "ORDER", "long alavancado exige leverage ≥ 1 e stopLossRate")
+        body = {"action": "open", "transaction": "buy", "instrumentId": instrument_id, "settlementType": "cfd",
+                "orderType": "mkt", "leverage": int(leverage), "amount": round(amount_usd, 2), "orderCurrency": "usd",
+                "stopLossRate": round(stop_rate, 4), "stopLossType": "fixed"}
+        return self._req("POST", "/api/v2/trading/execution/demo/orders", self.trade_limiter, request_id=request_id, json=body)
+
     def close_position(self, position_id: int, instrument_id: int) -> dict:
         return self._req("POST", f"/api/v1/trading/execution/demo/market-close-orders/positions/{position_id}",
                          self.trade_limiter, json={"InstrumentID": instrument_id, "UnitsToDeduct": None})

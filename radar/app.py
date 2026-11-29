@@ -222,6 +222,74 @@ class Radar:
             self.send_system(shadow.telegram_text(res))
         return res
 
+    # ------------------------------------------------------------------ RSI semanal < 20 (pedido do utilizador)
+    def rsi_weekly_scan(self) -> dict:
+        """Procura ações líquidas com RSI(14) semanal < 20 na última semana completa e avisa no Telegram.
+        Só alerta: a execução na conta Demo depende de decisão do utilizador (radar/technical/rsi_weekly.py)."""
+        from datetime import date as _date, timedelta as _td
+
+        from radar.technical import rsi_weekly as rw
+        try:
+            since = _date.today() - _td(days=3 * 365)
+            cs = self.store.query("SELECT ticker, name FROM tickers WHERE type IN ('CS', 'ADRC')")
+            names = dict(zip(cs["ticker"], cs["name"]))
+            d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
+                                 "AND ticker IN (SELECT unnest(?))", [since, sorted(set(cs["ticker"]) | {"SPY"})])
+            days = sorted(d.filter(pl.col("ticker") == "SPY")["date"].to_list())
+            c = rw.scan(d, days, set(cs["ticker"]))
+            c = c.join(rw.corporate_action_flag(d), on="ticker", how="left").with_columns(pl.col("suspect").fill_null(False))
+            week_end = c["week_end"].max() if not c.is_empty() else None
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("rsi_weekly:scan", ok=False, error=str(exc))
+            log.error("rsi_weekly_failed", error=str(exc)[:300])
+            return {}
+        self.store.record_health("rsi_weekly:scan", ok=True, rows=c.height)
+        txt = rw.telegram_text(c, names, week_end or "última semana")
+        queued = []
+        if self.rsi_long_cfg().get("enabled") and not c.is_empty():
+            from radar.trading import rsi_long
+            queued = rsi_long.queue(self.store, c)
+            if queued:
+                txt += ("\n➡️ Na conta eToro DEMO, abertura automática (2x, stop −10%, risco 0,5%) na sessão de "
+                        + str(queued[0]["for_open"]) + ": " + ", ".join(q["ticker"] for q in queued))
+        self.send_system(txt)
+        return {"candidates": c.select("ticker", "rsi_w", "close", "stop", "suspect").to_dicts(), "queued": queued}
+
+    def rsi_long_cfg(self) -> dict:
+        return self.s.get("rsi_weekly_long", {}) or {}
+
+    def _rsi_client(self):
+        from radar.sources.etoro import EtoroDemo
+        return EtoroDemo(self.s.secrets.etoro_api_key, self.s.secrets.etoro_user_key)
+
+    def rsi_long_step(self, step: str) -> None:
+        """Entrada / saída / reconciliação das posições da regra RSI semanal na conta eToro DEMO."""
+        if not self.rsi_long_cfg().get("enabled"):
+            return
+        from radar.trading import rsi_long
+        try:
+            c = self._rsi_client()
+            if step == "enter":
+                rsi_long.enter(self.store, c, notify=self.send_system)
+            elif step == "reconcile":
+                rsi_long.reconcile(self.store, c, notify=self.send_system)
+            elif step == "exit":
+                held = rsi_long.ensure(self.store) or self.store.query(
+                    "SELECT DISTINCT ticker FROM rsi_trades WHERE status = 'open'")["ticker"].to_list()
+                if held:
+                    from datetime import date as _date, timedelta as _td
+
+                    from radar.technical import rsi_weekly as rw
+                    d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
+                                         "AND ticker IN (SELECT unnest(?))", [_date.today() - _td(days=3 * 365), held + ["SPY"]])
+                    days = sorted(d.filter(pl.col("ticker") == "SPY")["date"].to_list())
+                    w = rw.add_rsi(rw.weekly_closes(d, days)).sort("week_end").group_by("ticker").last()
+                    rsi_long.exit_due(self.store, c, dict(zip(w["ticker"], w["rsi_w"])), notify=self.send_system)
+            self.store.record_health(f"rsi_long:{step}", ok=True)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"rsi_long:{step}", ok=False, error=str(exc))
+            log.error("rsi_long_failed", step=step, error=str(exc)[:300])
+
     # ------------------------------------------------------------------ paper trading (Alpaca, SÓ paper)
     def paper_cfg(self) -> dict:
         return self.s.get("paper_trading.short_fade", {}) or {}

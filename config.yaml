@@ -268,3 +268,8 @@ technical:                           # camada técnica + eventos (radar/technica
     enabled: true
     start: 2026-11-30                # só conta o que acontece a partir daqui (o teste do backtest já foi usado)
     telegram: true                   # resumo diário com as intenções que NÃO foram enviadas
+
+rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eToro DEMO (decisão do utilizador, 2026-11-29)
+  enabled: true                      # false = só o alerta semanal (sem ordens)
+  # regras fixas em radar/trading/rsi_long.py: alavancagem 2x, stop −10% (stopLossRate na eToro), risco 0,5% do
+  # capital por trade (margem = 2,5%), máx. 10 posições, saída quando o RSI semanal volta a ≥ 50 ou 26 semanas

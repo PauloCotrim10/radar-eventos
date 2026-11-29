@@ -53,3 +53,9 @@ exceptions:                       # decisão do utilizador (2026-11-29): o short
   short_fade:
     allowed_short: true
     own_risk_budget: true         # fora dos limites acima; regras próprias em config.yaml paper_trading.short_fade
+  rsi_weekly_long:                # decisão do utilizador (2026-11-29): RSI semanal < 20 → long na DEMO
+    leverage: 2
+    stop_pct: 10
+    risk_per_trade_pct: 0.5
+    max_positions: 10
+    own_risk_budget: true         # fora dos limites acima; código em radar/trading/rsi_long.py
