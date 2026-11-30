@@ -64,6 +64,10 @@ exceptions:                       # decisão do utilizador (2026-11-29): o short
     time_exit: null               # sem saída por tempo/RSI: correm até ao stop
     breakeven_at_pct: 10          # +10% no preço desde a entrada da perna → stop para a entrada
     own_risk_budget: true         # fora dos limites acima; código em radar/trading/rsi_long.py
+    extended_hours: true          # decisão 2026-11-30: ações também no pré/pós-mercado (4:00–20:00 NY), cotação ≤ 5 min
+    families:                     # decisão 2026-11-30: ativos 24/7 como família à parte (asset_class '247')
+      stock: ações dos EUA (Massive, barras ancoradas às 4:00 NY)
+      "247": cripto, metais, energia e índices (velas da eToro, 24 h; lista em config.yaml rsi_weekly_long.assets_247)
   consol_orb:                     # decisão do utilizador (2026-11-29): consolidação + ORB, long OU short, na DEMO
     leverage: 2
     trailing_stop_pct: 10         # stop móvel (stopLossType "trailing" na eToro); pode vir a ser alargado

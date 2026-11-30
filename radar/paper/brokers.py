@@ -31,6 +31,12 @@ def nyse_open(now: datetime) -> bool:
     return t.weekday() < 5 and t.date() not in NYSE_HOLIDAYS and time(9, 30) <= t.time() < time(16, 0)
 
 
+def us_extended_open(now: datetime) -> bool:
+    """Pré-mercado + sessão + pós-mercado das ações dos EUA (4:00–20:00 NY, dias úteis sem feriado)."""
+    t = now.astimezone(NY)
+    return t.weekday() < 5 and t.date() not in NYSE_HOLIDAYS and time(4, 0) <= t.time() < time(20, 0)
+
+
 # =============================================================================== eToro (demo)
 class EtoroBroker:
     name = "etoro"

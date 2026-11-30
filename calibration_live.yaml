@@ -1,0 +1,100 @@
+# Gerado todos os domingos pelo radar (ajuste ao vivo dos pesos) — NÃO editar à mão.
+# 2026-11-29: ajuste = 1 + 0,05 × t do retorno ao vivo vs IWM a 20 sessões (±4 → ×0,8–1,2), só com
+# ≥ 30 sinais fechados; multiplica o calibration.yaml (backtest).
+evidence:
+  congress:bear:
+    mean: -0.02635
+    n: 241
+    t: -3.1
+  congress:bull:
+    mean: 0.01055
+    n: 398
+    t: 1.82
+  contracts:bull:
+    mean: 0.00192
+    n: 5
+    t: 0.13
+  insiders:bull:
+    mean: null
+    n: 0
+    t: null
+  money_flow:etf_flows:bear:
+    mean: null
+    n: 0
+    t: null
+  money_flow:etf_flows:bull:
+    mean: null
+    n: 0
+    t: null
+  money_flow:f13f:bear:
+    mean: null
+    n: 0
+    t: null
+  money_flow:f13f:bull:
+    mean: null
+    n: 0
+    t: null
+  money_flow:f13f_top:bull:
+    mean: null
+    n: 0
+    t: null
+  money_flow:off_exchange:bear:
+    mean: null
+    n: 0
+    t: null
+  money_flow:off_exchange:bull:
+    mean: null
+    n: 0
+    t: null
+  money_flow:sched_13dg:bull:
+    mean: null
+    n: 0
+    t: null
+  money_flow:short_interest:bear:
+    mean: null
+    n: 0
+    t: null
+  money_flow:short_interest:bull:
+    mean: null
+    n: 0
+    t: null
+  money_flow:volume_accumulation:bear:
+    mean: null
+    n: 0
+    t: null
+  money_flow:volume_accumulation:bull:
+    mean: null
+    n: 0
+    t: null
+  sec_8k:bear:
+    mean: null
+    n: 0
+    t: null
+  sec_8k:bull:
+    mean: null
+    n: 0
+    t: null
+  structural:bull:
+    mean: null
+    n: 0
+    t: null
+live_adjust:
+  congress:bear: 0.84
+  congress:bull: 1.09
+  contracts:bull: 1.0
+  insiders:bull: 1.0
+  money_flow:etf_flows:bear: 1.0
+  money_flow:etf_flows:bull: 1.0
+  money_flow:f13f:bear: 1.0
+  money_flow:f13f:bull: 1.0
+  money_flow:f13f_top:bull: 1.0
+  money_flow:off_exchange:bear: 1.0
+  money_flow:off_exchange:bull: 1.0
+  money_flow:sched_13dg:bull: 1.0
+  money_flow:short_interest:bear: 1.0
+  money_flow:short_interest:bull: 1.0
+  money_flow:volume_accumulation:bear: 1.0
+  money_flow:volume_accumulation:bull: 1.0
+  sec_8k:bear: 1.0
+  sec_8k:bull: 1.0
+  structural:bull: 1.0

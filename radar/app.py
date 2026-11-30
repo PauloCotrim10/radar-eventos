@@ -233,6 +233,7 @@ class Radar:
         try:
             since = _date.today() - _td(days=3 * 365)
             cs = self.store.query("SELECT ticker, name FROM tickers WHERE type IN ('CS', 'ADRC')")
+            cs = cs.filter(~pl.col("ticker").is_in(sorted(self.assets_247())))   # símbolos 24/7 têm scan próprio
             names = dict(zip(cs["ticker"], cs["name"]))
             d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
                                  "AND ticker IN (SELECT unnest(?))", [since, sorted(set(cs["ticker"]) | {"SPY"})])
@@ -263,6 +264,32 @@ class Radar:
     def rsi_long_cfg(self) -> dict:
         return self.s.get("rsi_weekly_long", {}) or {}
 
+    def assets_247(self) -> set[str]:
+        """Símbolos eToro 24/7 (cripto, metais, energia, índices) — decisão do utilizador 2026-11-30."""
+        return {str(x).upper() for x in (self.rsi_long_cfg().get("assets_247") or [])}
+
+    def rsi247_scan(self, notify: bool = True) -> dict:
+        """Semanal (domingo, depois de a semana da eToro fechar às 22:00 UTC): RSI(14) semanal dos ativos 24/7 com as
+        velas da eToro; < 24 → armados 8 semanas (mesmas regras de entrada/reforço/stop das ações)."""
+        if not self.rsi_long_cfg().get("enabled") or not self.assets_247():
+            return {}
+        from radar.trading import rsi_long
+        try:
+            last, armed = rsi_long.scan_247(self.store, self._rsi_client(), sorted(self.assets_247()))
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("rsi_weekly:scan_247", ok=False, error=str(exc))
+            log.error("rsi247_scan_failed", error=str(exc)[:300])
+            return {}
+        self.store.record_health("rsi_weekly:scan_247", ok=True, rows=last.height)
+        if notify and not last.is_empty():
+            low = last.head(5)
+            txt = (f"🌐 <b>RSI semanal — ativos 24/7</b> (cripto, metais, energia, índices; DEMO / VIRTUAL, não é "
+                   f"aconselhamento)\nMais baixos: " + ", ".join(f"{r['ticker']} {r['rsi_w']:.1f}" for r in low.iter_rows(named=True)))
+            txt += (f"\n➡️ {len(armed)} armado(s) &lt; {rsi_long.ARM_RSI:g}: " + ", ".join(a["ticker"] for a in armed)
+                    if armed else f"\nNenhum abaixo de {rsi_long.ARM_RSI:g}.")
+            self.send_system(txt)
+        return {"weekly": last.to_dicts(), "armed": armed}
+
     def _rsi_client(self):
         """Cliente eToro DEMO persistente (guarda os IDs dos instrumentos entre verificações)."""
         if getattr(self, "_etoro_demo", None) is None:
@@ -270,8 +297,9 @@ class Radar:
             self._etoro_demo = EtoroDemo(self.s.secrets.etoro_api_key, self.s.secrets.etoro_user_key)
         return self._etoro_demo
 
-    def rsi_long_step(self, step: str) -> None:
-        """Verificação (entradas MM11 4h / reforços MM20 8h) ou reconciliação na conta eToro DEMO."""
+    def rsi_long_step(self, step: str, only: str | None = None) -> None:
+        """Verificação (entradas MM11 4h / reforços MM20 8h) ou reconciliação na conta eToro DEMO.
+        only: "stock" (ações, horário alargado 4:00–20:00 NY) | "247" (cripto/metais/índices, velas eToro) | None."""
         if not self.rsi_long_cfg().get("enabled"):
             return
         from radar.trading import rsi_long
@@ -284,13 +312,14 @@ class Radar:
                 m = MassiveSource(self.s.secrets.massive_api_key)
                 today = _date.today()
                 rsi_long.check(self.store, c, lambda t: rsi_long.fetch_hourly(m, t, today - _td(days=45), today),
-                               notify=self.send_system)
+                               notify=self.send_system, assets_247=self.assets_247(),
+                               bars247_fn=lambda t: rsi_long.bars_247(c, t), only=only)
             elif step == "reconcile":
                 rsi_long.reconcile(self.store, c, notify=self.send_system)
                 rsi_long.breakeven(self.store, c, notify=self.send_system)
-            self.store.record_health(f"rsi_long:{step}", ok=True)
+            self.store.record_health(f"rsi_long:{step}" + (f":{only}" if only else ""), ok=True)
         except Exception as exc:  # noqa: BLE001
-            self.store.record_health(f"rsi_long:{step}", ok=False, error=str(exc))
+            self.store.record_health(f"rsi_long:{step}" + (f":{only}" if only else ""), ok=False, error=str(exc))
             log.error("rsi_long_failed", step=step, error=str(exc)[:300])
 
     # ------------------------------------------------------------------ consolidação + ORB (trailing 10%, DEMO)

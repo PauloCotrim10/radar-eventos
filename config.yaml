@@ -276,6 +276,14 @@ rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eT
   # dobra (2.ª perna igual) quando a barra de 8h fecha acima da MM20; 2x, stop −10% por perna, risco 0,5% por perna
   # (margem 2,5%); SEM limite de posições — só a caixa disponível; sem saída por tempo (correm até ao stop);
   # break-even: com +10% no preço desde a entrada da perna, o stop passa para o preço de entrada
+  # Horário alargado (decisão 2026-11-30): ações verificadas às 8:05, 9:35, 12:05, 16:05 e 20:05 NY e ordens das 4:00
+  # às 20:00 NY se a cotação da eToro tiver ≤ 5 min e spread ≤ 0,5%.
+  # Ativos 24/7 (decisão 2026-11-30): mesma regra com as velas da eToro, verificados de 4 em 4 h todos os dias.
+  # Símbolos da eToro (pesquisa internalSymbolFull); todos aceitam long CFD 2x na conta Demo (verificado 2026-11-30).
+  assets_247: [BTC, ETH, SOL, XRP, ADA, BNB, DOGE, LTC,              # cripto
+               GOLD, SILVER, PLATINUM, OIL, NATGAS,                   # metais e energia
+               SPX500, NSDQ100, DJ30, GER40, UK100, FRA40, EUSTX50,   # índices
+               JPN225, HKG50, AUS200, CHINA50]
 
 consol_orb:                          # consolidação contraída → direção pelo ORB → CFD 2x com stop MÓVEL 10% (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py

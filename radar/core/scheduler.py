@@ -90,13 +90,24 @@ def build_scheduler(radar) -> BlockingScheduler:
     sched.add_job(radar.rsi_weekly_scan, id="rsi_weekly:startup", next_run_time=datetime.now(sched.timezone) + timedelta(minutes=4))
     if radar.rsi_long_cfg().get("enabled"):   # execução na eToro DEMO (2x, stop −10%), decisão do utilizador 2026-11-29
         ny = "America/New_York"
-        for hh, mm in ((9, 35), (12, 5), (15, 30)):   # entradas MM11 4h / reforços MM20 8h (barras completas)
-            sched.add_job(radar.rsi_long_step, CronTrigger(day_of_week="mon-fri", hour=hh, minute=mm, timezone=ny),
-                          args=["check"], id=f"rsi_long:check_{hh:02d}{mm:02d}", misfire_grace_time=600)
-        sched.add_job(radar.rsi_long_step, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=7, timezone=ny),
-                      args=["reconcile"], id="rsi_long:reconcile_intraday")
-        sched.add_job(radar.rsi_long_step, CronTrigger(day_of_week="mon-fri", hour=16, minute=20, timezone=ny),
-                      args=["reconcile"], id="rsi_long:reconcile")
+        from radar.trading.rsi_long import CHECK_HOURS_247_UTC, CHECK_TIMES
+        # ações: logo após cada barra de 4h (pré e pós-mercado incluídos, decisão 2026-11-30) e na abertura
+        for tm in CHECK_TIMES:
+            sched.add_job(radar.rsi_long_step, CronTrigger(day_of_week="mon-fri", hour=tm.hour, minute=tm.minute,
+                                                           timezone=ny),
+                          args=["check", "stock"], id=f"rsi_long:check_{tm.hour:02d}{tm.minute:02d}", misfire_grace_time=600)
+        # ativos 24/7 (cripto, metais, energia, índices — velas eToro): de 4 em 4 h, todos os dias
+        if radar.assets_247():
+            sched.add_job(radar.rsi_long_step, CronTrigger(hour=",".join(map(str, CHECK_HOURS_247_UTC)), minute=5,
+                                                           timezone="UTC"),
+                          args=["check", "247"], id="rsi_long:check_247", misfire_grace_time=600)
+            # semana da eToro fecha domingo 22:00 UTC → scan às 22:30 UTC; e no arranque (sem Telegram)
+            sched.add_job(radar.rsi247_scan, CronTrigger(day_of_week="sun", hour=22, minute=30, timezone="UTC"),
+                          id="rsi_weekly:scan_247")
+            sched.add_job(radar.rsi247_scan, kwargs={"notify": False}, id="rsi_weekly:scan_247_startup",
+                          next_run_time=datetime.now(sched.timezone) + timedelta(minutes=6))
+        # reconciliação + break-even de hora a hora, todos os dias (posições 24/7 e stops fora de horas)
+        sched.add_job(radar.rsi_long_step, CronTrigger(minute=7), args=["reconcile"], id="rsi_long:reconcile")
     if radar.consol_cfg().get("enabled"):   # consolidação + ORB (eToro DEMO, trailing 10%), decisão 2026-11-29
         ny = "America/New_York"
         sched.add_job(radar.consol_arm, CronTrigger(day_of_week="mon-fri", hour=19, minute=50, timezone=ny),

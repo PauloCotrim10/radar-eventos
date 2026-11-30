@@ -183,3 +183,97 @@ def test_breakeven_moves_stop_once_at_plus_10pct():
     c.positions.clear()                                          # o stop em break-even foi executado
     rl.reconcile(st, c)
     assert st.one("SELECT status, ret FROM rsi_trades") == ("stopped", 0.0)
+
+
+# ------------------------------------------------------------------------------------------ horário alargado (2026-11-30)
+class FakeQuote(FakeEtoro):
+    def __init__(self, when: str, bid=20.0, ask=20.0, **kw):
+        super().__init__(**kw)
+        self.when, self.bid, self.ask = when, bid, ask
+
+    def rates(self, ids):
+        return {i: {"bid": self.bid, "ask": self.ask, "lastExecution": self.ask, "date": self.when} for i in ids}
+
+
+def test_stocks_trade_in_premarket_with_fresh_quote_only():
+    pre = datetime(2026, 12, 2, 13, 5, tzinfo=timezone.utc)              # quarta 8:05 NY (pré-mercado)
+    b = _bars_cross_4h_only()
+    st = Store(":memory:")
+    rl.arm(st, _weekly(["AAA"]), suspects=set())
+    assert len(rl.check(st, FakeQuote("2026-12-02T13:04:30.1234567Z"), lambda t: b, now=pre)) == 1
+    st2 = Store(":memory:")
+    rl.arm(st2, _weekly(["AAA"]), suspects=set())
+    assert rl.check(st2, FakeQuote("2026-12-01T21:00:00Z"), lambda t: b, now=pre) == []   # cotação de ontem
+    st3 = Store(":memory:")
+    rl.arm(st3, _weekly(["AAA"]), suspects=set())
+    assert rl.check(st3, FakeQuote("2026-12-02T13:04:30Z", bid=19.8, ask=20.0), lambda t: b, now=pre) == []  # spread 1%
+    late = datetime(2026, 12, 3, 1, 30, tzinfo=timezone.utc)             # 20:30 NY: fora do horário alargado
+    assert rl.check(Store(":memory:"), FakeEtoro(), lambda t: b, now=late) == []
+
+
+# ------------------------------------------------------------------------------------------ ativos 24/7
+def _candles(start: datetime, hours: int, closes: list[float]) -> list[dict]:
+    return [{"fromDate": (start + timedelta(hours=hours * i)).strftime("%Y-%m-%dT%H:%M:%SZ"), "open": c, "high": c,
+             "low": c, "close": c} for i, c in enumerate(closes)]
+
+
+def test_candles_to_4h_8h_and_weekly_complete_only():
+    b4 = rl.candles_df(_candles(datetime(2026, 12, 1, 0), 4, [float(i) for i in range(12)]), 4)
+    b8 = rl.to_8h(b4)
+    assert b4.height == 12 and b8.height == 6 and b8["start"][1].hour == 8 and b8["close"][0] == 1.0
+    assert (b8["end"][0] - b8["start"][0]) == timedelta(hours=8)
+
+    class C:
+        def instrument_id(self, s):
+            return 1
+
+        def candles(self, iid, interval, count):
+            assert interval == "OneWeek"
+            return _candles(datetime(2026, 6, 7, 22), 24 * 7, [100.0 - i for i in range(26)])   # última: semana corrente
+    now = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    w = rl.weekly_247(C(), ["BTC"], now)
+    assert w["week_end"].max() == date(2026, 11, 29) and w.height == 25 and w["rsi_w"][-1] < 5
+
+
+class Fake247(FakeEtoro):
+    def __init__(self, when="2026-12-06T16:05:00Z"):
+        super().__init__()
+        self.when = when
+
+    def rates(self, ids):
+        return {i: {"bid": 60000.0, "ask": 60001.0, "lastExecution": 60000.0, "date": self.when} for i in ids}
+
+
+def test_247_assets_trade_on_sunday_and_stocks_do_not():
+    sunday = datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc)
+    st, c, msgs = Store(":memory:"), Fake247(), []
+    rl.arm(st, _weekly(["BTC"]), suspects=set(), asset_class=rl.A247)
+    rl.arm(st, _weekly(["AAA"]), suspects=set())
+    b4 = rl.candles_df(_candles(datetime(2026, 11, 26, 0), 4, [100.0 - i * 0.5 for i in range(56)] + [99.0, 99.0]), 4)
+    calls = []
+    out = rl.check(st, c, lambda t: calls.append(t), now=sunday, notify=msgs.append, assets_247={"BTC"},
+                   bars247_fn=lambda t: (b4, rl.to_8h(b4)))
+    assert [o["ticker"] for o in out] == ["BTC"] and calls == []           # ação ao domingo: nem pede barras
+    assert st.one("SELECT asset_class FROM rsi_trades")[0] == "247" and "(24/7)" in msgs[0]
+    # mercado fechado (ex.: índice ao fim de semana) → cotação velha → nada
+    st2 = Store(":memory:")
+    rl.arm(st2, _weekly(["SPX500"]), suspects=set(), asset_class=rl.A247)
+    assert rl.check(st2, Fake247(when="2026-12-04T21:59:00Z"), None, now=sunday, assets_247={"SPX500"},
+                    bars247_fn=lambda t: (b4, rl.to_8h(b4))) == []
+    # only="stock" não mexe nos 24/7
+    st3 = Store(":memory:")
+    rl.arm(st3, _weekly(["BTC"]), suspects=set(), asset_class=rl.A247)
+    assert rl.check(st3, Fake247(), None, now=sunday, assets_247={"BTC"}, bars247_fn=lambda t: (b4, rl.to_8h(b4)),
+                    only="stock") == []
+
+
+def test_breakeven_247_on_weekend_not_stocks():
+    sunday = datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc)
+    st = Store(":memory:")
+    rl.ensure(st)
+    base = {"setup_id": "s", "leg": 1, "status": "open", "instrument_id": 1, "position_id": "9001", "entry_fill": 20.0,
+            "stop_price": 18.0, "amount": 100.0}
+    st.upsert_df("rsi_trades", pl.DataFrame([{**base, "trade_id": "a-1", "ticker": "BTC", "asset_class": "247"},
+                                              {**base, "trade_id": "b-1", "ticker": "AAA", "asset_class": "stock",
+                                               "position_id": "9002"}]))
+    assert rl.breakeven(st, FakeBE(price=22.0), now=sunday) == ["BTC"]

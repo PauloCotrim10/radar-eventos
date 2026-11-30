@@ -307,23 +307,31 @@ with tabs[9]:
             use_container_width=True, hide_index=True)
 
     st.subheader("RSI semanal < 24 → long em 2 pernas (MM11 4h / MM20 8h)")
+    st.caption("Ações dos EUA também no pré/pós-mercado (4:00–20:00 NY). Família 24/7: cripto, metais, energia e índices "
+               "com as velas da eToro, verificados de 4 em 4 h todos os dias.")
+
+    def _fam(df: pl.DataFrame) -> pl.DataFrame:
+        col = pl.col("asset_class") if "asset_class" in df.columns else pl.lit(None, pl.Utf8)
+        return df.with_columns(familia=pl.when(col == "247").then(pl.lit("24/7")).otherwise(pl.lit("ações")))
     if r_armed.is_empty():
         st.info("Ainda sem ações armadas.")
     else:
         today = datetime.now(timezone.utc).date()
-        ra = r_armed.filter(pl.col("expires") >= today).sort("arm_week").group_by("ticker").last().sort("rsi_w").with_columns(
-            nome=pl.col("ticker").replace_strict(names, default=""))
-        st.dataframe(ra.select("ticker", "nome", "rsi_w", "close", "arm_week", "expires"), use_container_width=True,
+        ra = _fam(r_armed.filter(pl.col("expires") >= today).sort("arm_week").group_by("ticker").last().sort("rsi_w")
+                  ).with_columns(nome=pl.col("ticker").replace_strict(names, default=""))
+        st.dataframe(ra.select("familia", "ticker", "nome", "rsi_w", "close", "arm_week", "expires"), use_container_width=True,
                      hide_index=True, column_config={"rsi_w": st.column_config.NumberColumn("RSI semanal", format="%.1f")})
     if not r_trades.is_empty():
         st.markdown("**Pernas abertas / fechadas**")
-        st.dataframe(r_trades.sort("entry_date", descending=True).select(
-            "ticker", "leg", "trigger", "status", "entry_date", "ref_price", "entry_fill", "stop_price", "amount", "ret", "note"),
+        st.dataframe(_fam(r_trades).sort("entry_date", descending=True).select(
+            "familia", "ticker", "leg", "trigger", "status", "entry_date", "ref_price", "entry_fill", "stop_price", "amount", "ret", "note"),
             use_container_width=True, hide_index=True)
 
 # ------------------------------------------------------------------------------------------ rank global
 with tabs[10]:
+    import importlib
     from radar import global_rank as gr
+    gr = importlib.reload(gr)  # o Streamlit guarda módulos antigos em memória; recarrega para apanhar alterações
     st.subheader("🔥 Rank global — ações sob vigilância em várias camadas ao mesmo tempo")
     st.caption("Junta todas as camadas do radar por ação: eventos (insiders, Congresso, 13F, 13D/G, 8-K, contratos, "
                "fluxos, social…), RSI semanal < 24, consolidação contraída, short de gaps e posições DEMO abertas. "

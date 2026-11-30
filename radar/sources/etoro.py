@@ -76,6 +76,16 @@ class EtoroDemo:
                 out[int(r["instrumentID"])] = r
         return out
 
+    def candles(self, instrument_id: int, interval: str, count: int, direction: str = "asc") -> list[dict]:
+        """Velas históricas da eToro (preço a que a eToro negoceia): interval OneHour | FourHours | OneDay | OneWeek…
+        Cada vela: fromDate (UTC, início), open, high, low, close. A última pode estar ainda a decorrer."""
+        js = self._req("GET", f"/api/v1/market-data/instruments/{int(instrument_id)}/history/candles/{direction}/"
+                       f"{interval}/{int(count)}", self.data_limiter) or {}
+        out: list[dict] = []
+        for blk in js.get("candles") or []:
+            out += blk.get("candles") or []
+        return out
+
     def eligibility(self, symbols: list[str]) -> dict[str, dict]:
         js = self._req("POST", "/api/v2/trading/info/demo/eligibility", self.trade_limiter,
                        json={"symbols": symbols[:100], "currency": "USD"}) or {}
