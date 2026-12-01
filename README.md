@@ -438,3 +438,14 @@ Objetivo: muitas posições pequenas que apanhem movimentos muito grandes (seman
   (LATERAL aceita os dois sentidos); o rank global soma ±10; o dashboard mostra-a. "Trend is your friend."
 - **Stops móveis (trailing) em tudo**: consolidação 10%, pernas do RSI 10% (com break-even aos +10%, continuando móvel),
   short de gaps **15%** (era +30% fixo; no backtest de 27/11 o +15% rendeu cerca de metade do +30%, com perda máx. −18%).
+
+### Seguimento de tendência (1/12/2026, decisão do utilizador) e incidente de 30/11
+
+- **Incidente 30/11**: a eToro rejeitou todas as ordens (`422 RequestIdNotValidGuid`): o `x-request-id` tem de ser um
+  GUID. Corrigido em `EtoroDemo._req` (`as_guid`: IDs que não são GUID viram um GUID determinístico — mesma proteção
+  contra duplicados). Um erro numa ordem já não pára a verificação das outras ações.
+- **Seguimento de tendência** (`radar/trading/trend_follow.py`): as 40 ações em maior impulso (≥ +10% desde o mínimo de
+  10 sessões, acima da MM5, preço ≥ $5, volume ≥ $20M/dia, capitalização ≥ $2 mil M, ≥ 5 sessões — IPOs incluídos,
+  tendência diária não em baixa) + maiores subidas do dia; entra LONG quando a última barra de 4h fecha acima da MM11
+  a subir (e da MM20). **Risco 1%** por posição (o dobro das outras), 2x (ou 1x), stop móvel 10%. Verificações às 9:35,
+  10:35, 12:05, 13:35 e 15:05 de NY. No dashboard: separador "Consolidação, RSI e tendência" e camada no rank global.

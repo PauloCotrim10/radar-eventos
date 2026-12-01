@@ -200,3 +200,22 @@ def test_alpaca_paper_full_cycle(store):
     t = store.query("SELECT * FROM paper_trades").row(0, named=True)
     assert t["status"] == "closed" and t["pnl"] == pytest.approx((12.0 - 10.8) * 416) and t["ret"] == pytest.approx(0.10)
     assert "fechadas: 1" in sf.summary(store)
+
+
+def test_request_id_is_always_a_guid():
+    """Regressão de 30/11/2026: a eToro rejeita x-request-id que não seja GUID (422 RequestIdNotValidGuid)."""
+    import uuid
+
+    from radar.sources.etoro import as_guid
+    seen = []
+
+    def h(req):
+        seen.append(req.headers["x-request-id"])
+        return httpx.Response(200, json={"orderId": 1})
+    c = EtoroDemo("APIKEY12345", "USERKEY12345", client=httpx.Client(transport=httpx.MockTransport(h)))
+    c.open_position(5, "long", 100, 2, 9.0, request_id="PAG|2026-11-30", trailing=True)
+    c.open_position(5, "long", 100, 2, 9.0, request_id="PAG|2026-11-30", trailing=True)
+    uuid.UUID(seen[0])                                           # é um GUID válido
+    assert seen[0] == seen[1] == as_guid("PAG|2026-11-30")       # o mesmo ID dá sempre o mesmo GUID (idempotência)
+    g = str(uuid.uuid4())
+    assert as_guid(g) == g

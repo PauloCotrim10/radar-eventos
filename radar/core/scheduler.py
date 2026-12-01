@@ -108,6 +108,16 @@ def build_scheduler(radar) -> BlockingScheduler:
                           next_run_time=datetime.now(sched.timezone) + timedelta(minutes=6))
         # reconciliação + break-even de hora a hora, todos os dias (posições 24/7 e stops fora de horas)
         sched.add_job(radar.rsi_long_step, CronTrigger(minute=7), args=["reconcile"], id="rsi_long:reconcile")
+    if radar.tf_cfg().get("enabled"):   # seguimento de tendência (4h, risco 1%, trailing 10%), decisão 2026-12-01
+        from radar.trading.trend_follow import CHECK_TIMES as TF_TIMES
+        ny = "America/New_York"
+        sched.add_job(radar.tf_arm, CronTrigger(day_of_week="mon-fri", hour=19, minute=55, timezone=ny), id="tf:arm")
+        sched.add_job(radar.tf_arm, id="tf:arm_startup", next_run_time=datetime.now(sched.timezone) + timedelta(minutes=8))
+        for tm in TF_TIMES:
+            sched.add_job(radar.tf_step, CronTrigger(day_of_week="mon-fri", hour=tm.hour, minute=tm.minute, timezone=ny),
+                          args=["check"], id=f"tf:check_{tm.hour:02d}{tm.minute:02d}", misfire_grace_time=600)
+        sched.add_job(radar.tf_step, CronTrigger(day_of_week="mon-fri", hour="10-16", minute=17, timezone=ny),
+                      args=["reconcile"], id="tf:reconcile")
     if radar.consol_cfg().get("enabled"):   # consolidação + ORB (eToro DEMO, trailing 10%), decisão 2026-11-29
         ny = "America/New_York"
         sched.add_job(radar.consol_arm, CronTrigger(day_of_week="mon-fri", hour=19, minute=50, timezone=ny),

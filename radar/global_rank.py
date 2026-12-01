@@ -44,7 +44,8 @@ def _family(strategy: str, sub_type: str | None) -> str:
 def layers(signals: pl.DataFrame | None = None, ranking: pl.DataFrame | None = None,
            rsi_armed: pl.DataFrame | None = None, consol_armed: pl.DataFrame | None = None,
            watchlist: pl.DataFrame | None = None, open_positions: pl.DataFrame | None = None,
-           now: datetime | None = None, days: int = 14, trends: pl.DataFrame | None = None) -> pl.DataFrame:
+           now: datetime | None = None, days: int = 14, trends: pl.DataFrame | None = None,
+           tf_armed: pl.DataFrame | None = None) -> pl.DataFrame:
     """Uma linha por (ticker, camada) com os pontos e um detalhe legível."""
     now = now or datetime.now(timezone.utc)
     rows: list[dict] = []
@@ -86,6 +87,11 @@ def layers(signals: pl.DataFrame | None = None, ranking: pl.DataFrame | None = N
             sign = -1 if r["direction"] == "short" else 1
             rows.append({"ticker": r["ticker"], "layer": "posição DEMO aberta", "points": 5.0 * sign,
                          "detail": f"{r['direction']} · {r['strategy']}"})
+    if tf_armed is not None and not tf_armed.is_empty():
+        last = tf_armed["session"].max()
+        for r in tf_armed.filter(pl.col("session") == last).iter_rows(named=True):
+            rows.append({"ticker": r["ticker"], "layer": "impulso (seguimento de tendência)", "points": 12.0,
+                         "detail": f"{r['run10']:+.0%} desde o mínimo de 10 sessões, volume {r['rvol'] or 0:.1f}×"})
     if trends is not None and not trends.is_empty() and rows:
         present = {r["ticker"] for r in rows}
         for r in trends.filter(pl.col("ticker").is_in(list(present)) & pl.col("trend").is_in(["ALTA", "BAIXA"])).iter_rows(named=True):

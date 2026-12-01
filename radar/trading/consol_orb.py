@@ -190,7 +190,16 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
         fill_ref = float((q.get("ask") or px) if d == "long" else (q.get("bid") or px))
         stop = round(fill_ref * (1 - TRAIL_PCT) if d == "long" else fill_ref * (1 + TRAIL_PCT), 4)
         tid = f"{t}|{session}"
-        res = client.open_position(iid, d, amount, lev, stop, request_id=tid, trailing=True, settlement=settle) or {}
+        try:
+            res = client.open_position(iid, d, amount, lev, stop, request_id=tid, trailing=True, settlement=settle) or {}
+        except Exception as exc:  # noqa: BLE001 — regista e passa à seguinte (incidente de 30/11: um erro parava tudo)
+            log.warning("consol_order_failed", ticker=t, error=str(exc)[:200])
+            store.upsert_df("consol_trades", pl.DataFrame([{"trade_id": tid, "ticker": t, "session": session,
+                                                            "direction": d, "status": "rejected", "note": str(exc)[:200],
+                                                            "updated_at": datetime.now(timezone.utc)}]))
+            if notify:
+                notify(f"⚠️ <b>{LABEL}</b> — {d.upper()} {t} recusado pela eToro: {str(exc)[:150]}")
+            continue
         oid = res.get("orderId")
         store.upsert_df("consol_trades", pl.DataFrame([{
             "trade_id": tid, "ticker": t, "session": session, "direction": d, "orh": orng[0], "orl": orng[1],

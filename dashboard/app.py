@@ -58,9 +58,10 @@ now = datetime.now(timezone.utc)
 sh_trades, sh_curve, sh_intents = load("shadow_trades"), load("shadow_curve"), load("shadow_intents")
 c_armed, c_trades, r_armed, r_trades = load("consol_armed"), load("consol_trades"), load("rsi_armed"), load("rsi_trades")
 trends = load("trend_state")
+tf_armed, tf_trades = load("tf_armed"), load("tf_trades")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
-                "Shadow (técnico)", "Consolidação e RSI", "🔥 Rank global"])
+                "Shadow (técnico)", "Consolidação, RSI e tendência", "🔥 Rank global"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -306,6 +307,24 @@ with tabs[9]:
             "session", "ticker", "direction", "status", "orh", "orl", "ref_price", "stop_price", "amount", "entry_fill", "note"),
             use_container_width=True, hide_index=True)
 
+    st.subheader("🚀 Seguimento de tendência (4h acima da MM11 a subir · risco 1% · stop móvel 10%)")
+    if tf_armed.is_empty():
+        st.info("Ainda sem lista (feita às 19:55 de NY nos dias úteis e a cada arranque).")
+    else:
+        last_tf = tf_armed["session"].max()
+        ta = tf_armed.filter(pl.col("session") == last_tf).sort("score", descending=True).with_columns(
+            nome=pl.col("ticker").replace_strict(names, default=""))
+        st.caption(f"{ta.height} em vigilância para {last_tf}: impulso ≥ +10% desde o mínimo de 10 sessões, capitalização "
+                   "≥ $2 mil M, tendência diária não em baixa. Entradas às 9:35, 10:35, 12:05, 13:35 e 15:05 de NY.")
+        st.dataframe(ta.select("ticker", "nome", "trend", "close", "run10", "rvol", "sessions"), use_container_width=True,
+                     hide_index=True, column_config={"run10": st.column_config.NumberColumn("subida 10s", format="percent"),
+                                                     "rvol": st.column_config.NumberColumn("volume ×", format="%.1f")})
+    if not tf_trades.is_empty():
+        st.markdown("**Posições de seguimento de tendência**")
+        st.dataframe(tf_trades.sort("session", descending=True).select(
+            "session", "ticker", "origin", "status", "leverage", "amount", "ref_price", "stop_price", "entry_fill", "note"),
+            use_container_width=True, hide_index=True)
+
     st.subheader("RSI semanal < 24 → long em 2 pernas (MM11 4h / MM20 8h)")
     st.caption("Ações dos EUA também no pré/pós-mercado (4:00–20:00 NY). Família 24/7: cripto, metais, energia e índices "
                "com as velas da eToro, verificados de 4 em 4 h todos os dias.")
@@ -339,7 +358,8 @@ with tabs[10]:
                "⚠️ É uma ordenação para vigilância, NÃO um sinal validado nem aconselhamento.")
     days = st.slider("Sinais de eventos dos últimos N dias", 3, 60, 14, key="gr_days")
     lay = gr.layers(signals, ranking, r_armed, c_armed, watch,
-                    gr.open_positions_from(r_trades, c_trades, paper), now=now, days=days, trends=trends)
+                    gr.open_positions_from(r_trades, c_trades, paper), now=now, days=days, trends=trends,
+                    tf_armed=tf_armed)
     g = gr.rank(lay, names, top=100)
     if g.is_empty():
         st.info("Sem ações sob vigilância.")

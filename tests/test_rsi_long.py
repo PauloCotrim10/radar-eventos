@@ -11,7 +11,7 @@ import pytest
 
 from radar.core.store import Store
 from radar.sources.base import SourceError
-from radar.sources.etoro import EtoroDemo
+from radar.sources.etoro import EtoroDemo, as_guid
 from radar.trading import rsi_long as rl
 
 NOW = datetime(2026, 12, 2, 17, 5, tzinfo=timezone.utc)     # quarta 12:05 NY (mercado aberto)
@@ -26,7 +26,7 @@ def test_open_long_body_is_demo_buy_cfd_2x_with_stop():
     c = EtoroDemo("APIKEY12345", "USERKEY12345", client=httpx.Client(transport=httpx.MockTransport(h)))
     c.open_long(777, 2211.25, 2, 9.0, request_id="abc")
     b = json.loads(seen[0].content)
-    assert "/demo/" in seen[0].url.path and seen[0].headers["x-request-id"] == "abc"
+    assert "/demo/" in seen[0].url.path and seen[0].headers["x-request-id"] == as_guid("abc")
     assert b["transaction"] == "buy" and b["settlementType"] == "cfd" and b["leverage"] == 2 and b["stopLossRate"] == 9.0
     with pytest.raises(SourceError):
         c.open_long(777, 100, 2, 0, request_id="x")

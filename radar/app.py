@@ -322,6 +322,77 @@ class Radar:
             self.store.record_health(f"rsi_long:{step}" + (f":{only}" if only else ""), ok=False, error=str(exc))
             log.error("rsi_long_failed", step=step, error=str(exc)[:300])
 
+    # ------------------------------------------------------------------ seguimento de tendência (4h, risco 1%, DEMO)
+    def tf_cfg(self) -> dict:
+        return self.s.get("trend_follow", {}) or {}
+
+    def tf_arm(self) -> dict:
+        """Depois do fecho: as 40 ações líquidas em maior impulso (sem tendência em BAIXA) ficam em vigilância."""
+        if not self.tf_cfg().get("enabled"):
+            return {}
+        from datetime import date as _date, timedelta as _td
+
+        from radar.trading import trend_follow as tf
+        from radar.trading.etoro_util import tradable
+        from radar.trading.rsi_long import next_session
+        try:
+            cs = self.store.query("SELECT ticker, name FROM tickers WHERE type IN ('CS', 'ADRC')")
+            d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
+                                 "AND ticker IN (SELECT unnest(?))", [_date.today() - _td(days=60), sorted(cs["ticker"])])
+            try:
+                trends = self.store.query("SELECT ticker, trend FROM trend_state")
+            except Exception:  # noqa: BLE001
+                trends = None
+            capt = self.store.query("SELECT ticker, market_cap FROM tickers WHERE market_cap IS NOT NULL")
+            cand = tf.candidates(d, trends, caps=dict(zip(capt["ticker"], capt["market_cap"])))
+            if not cand.is_empty():
+                ok = {t for t, w in tradable(self._rsi_client(), cand["ticker"].to_list()).items() if "long" in w}
+                cand = cand.filter(pl.col("ticker").is_in(list(ok)))
+            session = next_session(d["date"].max())
+            tf.arm(self.store, cand, session)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("tf:arm", ok=False, error=str(exc))
+            log.error("tf_arm_failed", error=str(exc)[:300])
+            return {}
+        self.store.record_health("tf:arm", ok=True, rows=cand.height)
+        if not cand.is_empty():
+            names = dict(zip(cs["ticker"], cs["name"]))
+            lines = [f"🚀 <b>Seguimento de tendência</b> — {cand.height} em vigilância para {session} (eToro DEMO; entra quando "
+                     "a barra de 4h fecha acima da MM11 a subir; risco 1%, 2x, stop móvel 10%)"]
+            for r in cand.head(15).iter_rows(named=True):
+                lines.append(f"• {r['ticker']} {names.get(r['ticker'], '')[:26]} — {r['run10']:+.0%} desde o mínimo de "
+                             f"10 sessões, volume {r['rvol'] or 0:.1f}× [{r['trend'] or '?'}]")
+            self.send_system("\n".join(lines))
+        return {"armed": cand.height}
+
+    def tf_step(self, step: str) -> None:
+        if not self.tf_cfg().get("enabled"):
+            return
+        from radar.trading import trend_follow as tf
+        try:
+            c = self._rsi_client()
+            if step == "check":
+                from datetime import date as _date, timedelta as _td
+
+                from radar.sources.massive import MassiveSource
+                from radar.trading.rsi_long import fetch_hourly
+                m = MassiveSource(self.s.secrets.massive_api_key)
+                today = _date.today()
+
+                def gainers():
+                    js = m.get_json("/v2/snapshot/locale/us/markets/stocks/gainers", {}, ttl=0) or {}
+                    return [x["ticker"] for x in js.get("tickers") or []
+                            if (x.get("todaysChangePerc") or 0) >= tf.GAINER_MIN
+                            and ((x.get("day") or {}).get("c") or (x.get("lastTrade") or {}).get("p") or 0) >= tf.MIN_PRICE]
+                tf.check(self.store, c, lambda t: fetch_hourly(m, t, today - _td(days=20), today), gainers_fn=gainers,
+                         notify=self.send_system)
+            else:
+                tf.reconcile(self.store, c, notify=self.send_system)
+            self.store.record_health(f"tf:{step}", ok=True)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"tf:{step}", ok=False, error=str(exc))
+            log.error("tf_failed", step=step, error=str(exc)[:300])
+
     # ------------------------------------------------------------------ consolidação + ORB (trailing 10%, DEMO)
     def consol_cfg(self) -> dict:
         return self.s.get("consol_orb", {}) or {}

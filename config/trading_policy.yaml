@@ -74,3 +74,8 @@ exceptions:                       # decisão do utilizador (2026-11-29): o short
     risk_per_trade_pct: 0.5
     allowed_short: true
     max_positions: null           # só a caixa disponível
+  trend_follow:                   # decisão do utilizador (2026-12-01): seguir tendências em curso, com MAIS risco
+    risk_per_trade_pct: 1.0       # o dobro das outras ("a favor da trend podes aumentar o risco")
+    leverage: 2                   # 1x se a eToro não permitir 2x
+    trailing_stop_pct: 10
+    max_positions: null           # só a caixa disponível

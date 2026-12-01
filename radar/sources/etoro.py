@@ -19,6 +19,17 @@ from radar.core.logging import get_logger, redact
 from radar.sources.base import RateLimiter, SourceError
 
 BASE = "https://public-api.etoro.com"
+_NS = uuid.UUID("5d0a4f7e-3c1b-4f2a-9b6e-7a1d2c3e4f50")   # espaço de nomes fixo do radar
+
+
+def as_guid(request_id: str) -> str:
+    """A eToro exige um GUID em x-request-id (erro 422 RequestIdNotValidGuid em 30/11/2026). Um ID que já é GUID passa
+    tal e qual; qualquer outro (ex.: "PAG|2026-11-30") vira um GUID determinístico (uuid5) — o mesmo ID dá sempre o
+    mesmo GUID, mantendo a proteção contra ordens duplicadas."""
+    try:
+        return str(uuid.UUID(str(request_id)))
+    except ValueError:
+        return str(uuid.uuid5(_NS, str(request_id)))
 log = get_logger("source.etoro")
 
 
@@ -38,9 +49,10 @@ class EtoroDemo:
     def _req(self, method: str, path: str, limiter: RateLimiter, request_id: str | None = None, **kw):
         if "/trading/" in path and "/demo/" not in path:
             raise SourceError(self.name, "CONFIG", "só são permitidos endpoints DEMO do eToro")
+        rid = as_guid(request_id) if request_id else str(uuid.uuid4())
         for attempt in range(4):
             limiter.wait()
-            headers = {"x-request-id": request_id or str(uuid.uuid4())}
+            headers = {"x-request-id": rid}
             try:
                 r = self.client.request(method, BASE + path, headers=headers, **kw)
             except httpx.TransportError as exc:

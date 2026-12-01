@@ -288,3 +288,9 @@ rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eT
 consol_orb:                          # consolidação contraída → direção pelo ORB → CFD 2x com stop MÓVEL 10% (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py
   skip_pinned: false                 # decisão final 2026-11-29: INCLUIR as presas (com aviso); true = não armar ações "presas" (faixa 60 sessões < 6%: típico de OPA pendente)
+
+trend_follow:                        # seguimento de tendência — LONG em impulso a favor da tendência (eToro DEMO)
+  enabled: true                      # decisão do utilizador 2026-12-01 (BE, ANT): radar/trading/trend_follow.py
+  # candidatas: preço ≥ $5, volume ≥ $20M/dia, capitalização ≥ $2 mil M, ≥ 5 sessões (IPOs incluídos), fecho ≥ +10% acima do mínimo de 10
+  # sessões e acima da MM5, tendência diária não em BAIXA; top 40 + maiores subidas do dia (≥ +8%).
+  # entrada: barra de 4h completa acima da MM11 a subir (e da MM20). Risco 1% por posição, 2x (ou 1x), stop móvel 10%.
