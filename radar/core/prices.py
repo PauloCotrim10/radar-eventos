@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from radar.core.logging import get_logger
 from radar.core.store import Store
@@ -34,6 +34,18 @@ def backfill_prices(store: Store, massive: MassiveSource, start: date, end: date
             log.info("prices_progress", done=i, of=len(days), rows=total, last=str(d))
     log.info("prices_backfill_done", days=len(days), rows=total)
     return total
+
+
+def last_closed_session(now: datetime | None = None) -> date:
+    """Último dia útil cuja sessão de NY já fechou (16:15 NY, margem para o fecho e o leilão)."""
+    from zoneinfo import ZoneInfo
+
+    from radar.paper.brokers import NYSE_HOLIDAYS
+    ny = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    d = ny.date() if ny.time() >= time(16, 15) else ny.date() - timedelta(days=1)
+    while d.weekday() >= 5 or d in NYSE_HOLIDAYS:
+        d -= timedelta(days=1)
+    return d
 
 
 def trailing_return(store: Store, ticker: str, on: date, days: int = 60) -> float | None:

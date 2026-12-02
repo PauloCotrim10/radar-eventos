@@ -399,6 +399,19 @@ class Radar:
     def tf_cfg(self) -> dict:
         return self.s.get("trend_follow", {}) or {}
 
+    def _apply_risk_cfg(self) -> dict:
+        """Risco, reserva de caixa e limite por grupo vindos do config (2026-12-02); devolve o mapa ticker → setor."""
+        from radar.trading import exposure, trend_follow as tf
+        cfg = self.tf_cfg()
+        tf.RISK_PCT = float(cfg.get("risk_pct", 0.005))
+        tf.CASH_RESERVE = float(cfg.get("cash_reserve", 0.30))
+        exposure.MAX_PER_GROUP = int((self.s.get("exposure", {}) or {}).get("max_per_group", 3))
+        try:
+            sec = self.store.query("SELECT ticker, sector FROM tickers WHERE sector IS NOT NULL")
+            return dict(zip(sec["ticker"], sec["sector"]))
+        except Exception:  # noqa: BLE001
+            return {}
+
     def tf_arm(self) -> dict:
         """Depois do fecho: as 40 ações líquidas em maior impulso (sem tendência em BAIXA) ficam em vigilância."""
         if not self.tf_cfg().get("enabled"):
@@ -461,12 +474,15 @@ class Radar:
                     return [x["ticker"] for x in js.get("tickers") or []
                             if (x.get("todaysChangePerc") or 0) >= tf.GAINER_MIN
                             and ((x.get("day") or {}).get("c") or (x.get("lastTrade") or {}).get("p") or 0) >= tf.MIN_PRICE]
+                sectors = self._apply_risk_cfg()
                 tf.check(self.store, c, lambda t: fetch_hourly(m, t, today - _td(days=20), today), gainers_fn=gainers,
-                         notify=self.send_system, market=self.market_regime(m, "trend_follow"))
+                         notify=self.send_system, market=self.market_regime(m, "trend_follow"), sectors=sectors)
             elif step == "check_247":
                 from radar.trading.rsi_long import bars_247
                 from radar.trading.conviction import _closes
+                sectors = self._apply_risk_cfg()
                 tf.check_247(self.store, c, sorted(self.assets_247()), lambda t: bars_247(c, t), notify=self.send_system,
+                             sectors=sectors,
                              daily_fn=lambda t: _closes(c, c.instrument_id(t), "OneDay", 80),
                              market=self.market_regime(strategy="trend_follow"))
             else:
@@ -599,7 +615,8 @@ class Radar:
                 from radar.trading.intraday_bars import bars5
                 m = MassiveSource(self.s.secrets.massive_api_key)
                 co.check(self.store, c, lambda t, d: bars5(m, t, d), notify=self.send_system,
-                         skip_pinned=bool(self.consol_cfg().get("skip_pinned")), market=self.market_regime(m, "consol_orb"))
+                         skip_pinned=bool(self.consol_cfg().get("skip_pinned")), market=self.market_regime(m, "consol_orb"),
+                         sectors=self._apply_risk_cfg())
             else:
                 co.reconcile(self.store, c, notify=self.send_system)
             self.store.record_health(f"consol:{step}", ok=True)
@@ -1055,5 +1072,16 @@ class Radar:
         return "\n".join(lines)
 
     def refresh_prices_recent(self) -> int:
-        from radar.core.prices import backfill_prices
-        return backfill_prices(self.store, self.massive, date.today() - timedelta(days=10))
+        """Preços diários dos últimos 10 dias até à ÚLTIMA SESSÃO FECHADA em NY (inclui hoje depois das 16:15 NY).
+        Bug corrigido 2026-12-02: ia só até ontem (date.today() − 1) e o job das 23:15 nunca trazia o dia que acabara de
+        fechar → preços sempre 1 dia atrasados, lista do Short de gaps velha (0 trades) e candidatas de há 2 dias."""
+        from radar.core.prices import backfill_prices, last_closed_session
+        end = last_closed_session()
+        n = backfill_prices(self.store, self.massive, end - timedelta(days=10), end)
+        last = self.store.one("SELECT max(date) FROM prices_daily")[0]
+        if last is not None and last < end:
+            log.warning("prices_behind", last=str(last), expected=str(end))
+            self.store.record_health("prices:daily", ok=False, error=f"último dia {last}, esperado {end}")
+        else:
+            self.store.record_health("prices:daily", ok=True, rows=n)
+        return n

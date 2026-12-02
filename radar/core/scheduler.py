@@ -168,6 +168,12 @@ def build_scheduler(radar) -> BlockingScheduler:
     # preços do dia: Massive grouped daily fica disponível depois do fecho (21:00 Lisboa) + atraso
     sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=23, minute=15),
                   id="prices:daily")
+    from zoneinfo import ZoneInfo as _ZI
+    sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=19, minute=20,
+                                                           timezone=_ZI("America/New_York")),
+                  id="prices:daily_retry")        # 2.ª tentativa antes da lista do Short de gaps (19:30 NY)
+    sched.add_job(radar.refresh_prices_recent, id="prices:startup",
+                  next_run_time=datetime.now(sched.timezone) + timedelta(minutes=2))   # recupera dias em falta
     sched.add_job(radar.health_check, IntervalTrigger(hours=1), id="health")
     from radar.core.maintenance import ensure_dashboard   # dashboard sempre em http://localhost:8501 (2026-12-02)
     root = Path(__file__).resolve().parents[2]

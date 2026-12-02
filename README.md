@@ -435,6 +435,13 @@ Objetivo: muitas posições pequenas que apanhem movimentos muito grandes (seman
   Aplica-se à Tendência (ações e 24/7) e à Consolidação + ORB; **isentos** o Short de gaps e o RSI semanal (no backtest
   de 5 anos o filtro cortava-lhes 89% e 70% do lucro; na Tendência reduzia a perda de −$237k para −$50k).
   Scripts: `scripts/backtest_spy/`.
+- **Risco e concentração, 02/12/2026** — Tendência com risco 0,5% por trade (era 1%) e sem usar os últimos 30% do
+  capital (`trend_follow.risk_pct`, `cash_reserve`: reserva para o RSI semanal e o Short de gaps). Máximo de 3 posições
+  abertas por grupo correlacionado, em todas as estratégias (`exposure.max_per_group`; cripto, metais, energia, índices;
+  ações por setor) — `radar/trading/exposure.py`. Só trava entradas novas.
+- **Preços diários, correção de 02/12/2026** — o job das 23:15 Lisboa ia só até ontem e nunca trazia a sessão que
+  acabara de fechar (preços sempre 1 dia atrasados → lista do Short de gaps velha e 0 trades). Agora vai até à última
+  sessão fechada em NY, com 2.ª tentativa às 19:20 NY e recuperação no arranque; a saúde `prices:daily` avisa se ficar atrás.
 - **Tendência diária da ação, 02/12/2026** (`trend_follow.require_stock_trend`): as candidatas da Tendência têm de
   estar acima da MM20 diária a subir e da MM50 (IPOs sem histórico não são bloqueados).
 - **Trailing de lucro, 02/12/2026** (`positions_review.profit_trail`): depois do break-even o stop sobe de 5 em 5 min

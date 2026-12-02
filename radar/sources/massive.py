@@ -6,7 +6,7 @@ sem 429 em rajadas. Usamos "grouped daily" (todo o mercado num pedido por dia) p
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -39,8 +39,9 @@ class MassiveSource(HttpSource):
 
     def grouped_daily(self, day: date) -> pl.DataFrame:
         """Barras diárias de todas as ações dos EUA para um dia (ajustadas a splits)."""
-        # dias passados não mudam → cache sem expiração; o dia corrente expira em 1h
-        ttl = None if day < date.today() else 3600
+        # dias passados não mudam → cache sem expiração; os 3 dias mais recentes expiram em 1h (um pedido feito antes
+        # de a Massive publicar o dia não fica em cache vazio para sempre — 2026-12-02)
+        ttl = None if day < date.today() - timedelta(days=3) else 3600
         data = self.get_json(f"/v2/aggs/grouped/locale/us/market/stocks/{day.isoformat()}",
                              {"adjusted": "true"}, ttl=ttl)
         rows = data.get("results") or []

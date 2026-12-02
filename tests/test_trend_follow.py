@@ -94,7 +94,7 @@ def test_check_enters_with_1pct_risk_and_moves_on_after_rejection():
     out = tf.check(st, c, lambda t: up, gainers_fn=lambda: ["CCC"], now=NOW, notify=msgs.append)
     assert {o["ticker"] for o in out} == {"BBB", "CCC"}          # AAA recusada → passa às seguintes
     d, amount, lev, stop, trailing = c.orders["tf|BBB|2026-12-01"]
-    assert d == "long" and lev == 2 and trailing and amount == pytest.approx(88_450 * 0.01 / (2 * 0.10))
+    assert d == "long" and lev == 2 and trailing and amount == pytest.approx(88_450 * 0.70 * 0.005 / (2 * 0.10), abs=0.01)   # 0,5% sobre a caixa acima da reserva de 30%
     assert stop == pytest.approx(90.0)
     assert st.one("SELECT status FROM tf_trades WHERE ticker = 'AAA'")[0] == "rejected"
     assert any("recusado" in m for m in msgs) and any("maiores subidas" in m for m in msgs)

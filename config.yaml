@@ -304,6 +304,9 @@ consol_orb:                          # consolidação contraída → direção p
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py
   skip_pinned: false                 # decisão final 2026-11-29: INCLUIR as presas (com aviso); true = não armar ações "presas" (faixa 60 sessões < 6%: típico de OPA pendente)
 
+exposure:                            # limite de risco concentrado (2026-12-02) — radar/trading/exposure.py
+  max_per_group: 3                   # máx. posições abertas por grupo (cripto, metais, energia, índices; ações por setor), todas as estratégias
+
 market_regime:                       # FILTRO DE MERCADO (SPY) nas entradas em ações — pedido do utilizador 2026-12-02
   enabled: true                      # radar/trading/market_regime.py; base: breadth_spy_3anos_2026-12-02.xlsx (S&P 500, 752 sessões)
   require_trend: true                # e LONG só com o SPY em tendência diária de ALTA (fecho > MM20 a subir e > MM50); SHORT só em BAIXA
@@ -319,6 +322,8 @@ market_regime:                       # FILTRO DE MERCADO (SPY) nas entradas em a
 trend_follow:                        # seguimento de tendência — LONG em impulso a favor da tendência (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-12-01 (BE, ANT): radar/trading/trend_follow.py
   require_stock_trend: true          # 2026-12-02: só ações com tendência DIÁRIA de alta (fecho > MM20 a subir e > MM50)
+  risk_pct: 0.005                    # 2026-12-02: risco por trade 1% → 0,5% (a Tendência perde no backtest; sobe quando mostrar resultados ao vivo)
+  cash_reserve: 0.30                 # 2026-12-02: a Tendência não usa os últimos 30% do capital — reserva para o RSI semanal e o Short de gaps
   # candidatas: preço ≥ $5, volume ≥ $20M/dia, capitalização ≥ $2 mil M, ≥ 5 sessões (IPOs incluídos), fecho ≥ +10% acima do mínimo de 10
   # sessões e acima da MM5, tendência diária não em BAIXA; top 40 + maiores subidas do dia (≥ +8%).
   # entrada: barra de 4h completa acima da MM11 a subir (e da MM20). Risco 1% por posição, 2x (ou 1x), stop móvel 10%.

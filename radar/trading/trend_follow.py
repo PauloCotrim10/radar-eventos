@@ -30,13 +30,14 @@ import polars as pl
 from radar.core.logging import get_logger
 from radar.paper.brokers import nyse_open
 from radar.technical.trend import allows as trend_allows
-from radar.trading import diag
+from radar.trading import diag, exposure
 from radar.trading.etoro_util import margin_from_cash, tradable
 from radar.trading.rsi_long import quote_ok, resample
 
 log = get_logger("trading.trend_follow")
 NY = ZoneInfo("America/New_York")
-RISK_PCT, TRAIL_PCT = 0.01, 0.10
+RISK_PCT, TRAIL_PCT = 0.005, 0.10   # 2026-12-02: risco 1% → 0,5% até a Tendência mostrar resultados ao vivo
+CASH_RESERVE = 0.30                # 2026-12-02: a Tendência não usa os últimos 30% do capital (reserva para RSI e Short de gaps)
 MIN_PRICE, MIN_ADV, MIN_SESSIONS, MIN_RUN, TOP_N, GAINER_MIN = 5.0, 20e6, 5, 0.10, 40, 8.0
 MIN_CAP = 2e9                 # capitalização ≥ $2 mil milhões: empresas reais (BE, ANT), não micro caps em "pump"
 MA_FAST, MA_SLOW = 11, 20
@@ -59,6 +60,12 @@ CREATE TABLE IF NOT EXISTS tf_trades (
 
 def ensure(store) -> None:
     store.execute(SCHEMA_SQL)
+
+
+def usable_cash(cash: float, equity: float, reserve: float | None = None) -> float:
+    """Caixa que a Tendência pode usar: a caixa livre menos a reserva (CASH_RESERVE × capital) — 2026-12-02."""
+    r = CASH_RESERVE if reserve is None else reserve
+    return max(0.0, float(cash) - r * float(equity))
 
 
 def _upd(store, tid: str, **kw) -> None:
@@ -166,7 +173,7 @@ def trigger_4h(hourly: pl.DataFrame, now: datetime) -> tuple[bool, float | None,
 
 
 def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None, notify=None,
-          market=None) -> list[dict]:
+          market=None, sectors: dict | None = None) -> list[dict]:
     """market: Regime do SPY (radar.trading.market_regime) — sem mercado em ALTA e dia positivo, não abre longs."""
     now = now or datetime.now(timezone.utc)
     ensure(store)
@@ -199,6 +206,8 @@ def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None
     p = client.portfolio()
     cash = float(p.get("credit") or 0)
     eq = cash + sum(float(x.get("amount") or 0) for x in p.get("positions") or []) + float(p.get("unrealizedPnL") or 0)
+    cash = usable_cash(cash, eq)                                    # reserva para as outras estratégias
+    groups = exposure.open_groups(store, sectors)
     out = []
     for t in todo:
         if "long" not in ways.get(t, {}):
@@ -206,6 +215,10 @@ def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None
             continue
         if not trend_allows(trends.get(t), "long"):
             diag.log_check(store, "tendencia", t, "bloqueada", f"tendência diária {trends.get(t)}")
+            continue
+        gok, gname = exposure.allows(t, groups, sectors)
+        if not gok:
+            diag.log_check(store, "tendencia", t, "bloqueada", gname)
             continue
         ok, c4, ma11 = trigger_4h(hourly_fn(t), now)
         if not ok:
@@ -247,11 +260,13 @@ def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None
             "instrument_id": iid, "amount": amount, "leverage": lev, "ref_price": px, "stop_price": stop, "ma11": ma11,
             "entry_order_id": str(oid) if oid else None, "updated_at": datetime.now(timezone.utc)}]))
         cash -= amount
+        if gname:
+            groups[gname] += 1
         out.append({"ticker": t, "amount": amount, "ref_price": px, "stop": stop, "lev": lev})
         if notify:
             notify(f"🚀 <b>{LABEL}</b> — LONG {t} (tendência: 4h acima da MM11 ${ma11:.2f} e a subir; {names[t]}), "
                    f"{lev}x{' (ação real)' if settle == 'real' else ''}: margem ${amount:,.0f} (exposição "
-                   f"${amount * lev:,.0f}) @ ~${px:.2f}, stop MÓVEL 10% (início ${stop:.2f}; risco ≈ 1% do capital).")
+                   f"${amount * lev:,.0f}) @ ~${px:.2f}, stop MÓVEL 10% (início ${stop:.2f}; risco ≈ {RISK_PCT:.1%} da caixa).")
     return out
 
 
@@ -314,7 +329,7 @@ def daily_trend_ok(closes: list[float] | None) -> tuple[bool, str]:
 
 
 def check_247(store, client, symbols: list[str], bars_fn, now: datetime | None = None, notify=None,
-              daily_fn=None, market=None) -> list[dict]:
+              daily_fn=None, market=None, sectors: dict | None = None) -> list[dict]:
     """Ouro, prata, cripto, índices… (decisão do utilizador 2026-12-01): mesma regra de tendência, 24 h por dia.
     daily_fn(t) → fechos diários: só entra se a tendência DIÁRIA também for de alta (daily_trend_ok)."""
     now = now or datetime.now(timezone.utc)
@@ -330,6 +345,8 @@ def check_247(store, client, symbols: list[str], bars_fn, now: datetime | None =
     p = client.portfolio()
     cash = float(p.get("credit") or 0)
     eq = cash + sum(float(x.get("amount") or 0) for x in p.get("positions") or []) + float(p.get("unrealizedPnL") or 0)
+    cash = usable_cash(cash, eq)                                    # reserva para as outras estratégias
+    groups = exposure.open_groups(store, sectors)
     out = []
     for t in symbols:
         if t in busy:
@@ -337,6 +354,10 @@ def check_247(store, client, symbols: list[str], bars_fn, now: datetime | None =
             continue
         if "long" not in ways.get(t, {}):
             diag.log_check(store, "tendencia_247", t, "fora", "não existe / sem long na eToro")
+            continue
+        gok, gname = exposure.allows(t, groups)
+        if not gok:
+            diag.log_check(store, "tendencia_247", t, "bloqueada", gname)
             continue
         bars = bars_fn(t)
         if not bars:
@@ -378,9 +399,11 @@ def check_247(store, client, symbols: list[str], bars_fn, now: datetime | None =
             "entry_order_id": str(res.get("orderId")) if res.get("orderId") else None,
             "updated_at": datetime.now(timezone.utc)}]))
         cash -= amount
+        if gname:
+            groups[gname] += 1
         diag.log_check(store, "tendencia_247", t, "ENTROU", f"long a ~{px:.2f}, {lev}x, stop móvel 10% — {why}")
         out.append({"ticker": t, "amount": amount, "ref_price": px})
         if notify:
             notify(f"🚀 <b>{LABEL}</b> — LONG {t} (tendência 24/7: {why}), {lev}x: margem ${amount:,.0f} "
-                   f"(exposição ${amount * lev:,.0f}) @ ~{px:.2f}, stop MÓVEL 10% (risco ≈ 1% do capital).")
+                   f"(exposição ${amount * lev:,.0f}) @ ~{px:.2f}, stop MÓVEL 10% (risco ≈ {RISK_PCT:.1%} da caixa).")
     return out

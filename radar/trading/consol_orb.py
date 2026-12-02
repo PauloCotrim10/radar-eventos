@@ -29,7 +29,7 @@ import polars as pl
 from radar.core.logging import get_logger
 from radar.paper.brokers import nyse_open
 from radar.technical.trend import allows as trend_allows
-from radar.trading import diag
+from radar.trading import diag, exposure
 from radar.trading.etoro_util import margin_from_cash, tradable
 
 log = get_logger("trading.consol_orb")
@@ -160,7 +160,7 @@ def allowed(client, symbols: list[str]) -> dict[str, set[str]]:
 
 
 def check(store, client, bars5_fn, now: datetime | None = None, notify=None, skip_pinned: bool = False,
-          market=None) -> list[dict]:
+          market=None, sectors: dict | None = None) -> list[dict]:
     """Uma verificação: para cada ticker armado para hoje e sem posição, procura o 1.º rompimento da faixa de abertura."""
     now = now or datetime.now(timezone.utc)
     ensure(store)
@@ -205,6 +205,7 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
     p = client.portfolio()
     cash = float(p.get("credit") or 0)
     eq = cash + sum(float(x.get("amount") or 0) for x in p.get("positions") or []) + float(p.get("unrealizedPnL") or 0)
+    groups = exposure.open_groups(store, sectors)                  # máx. 3 posições por grupo (2026-12-02)
     out = []
     for a, t, iid in todo:
         orng = ranges[t]
@@ -229,6 +230,10 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
             if not mok:
                 diag.log_check(store, "consolidacao", t, "bloqueada", f"rompeu para {d}, mas o mercado não acompanha: {mwhy}")
                 continue
+        gok, gname = exposure.allows(t, groups, sectors)
+        if not gok:
+            diag.log_check(store, "consolidacao", t, "bloqueada", gname)
+            continue
         lev, settle = ok[t][d]
         amount = margin_from_cash(cash, RISK_PCT, lev, TRAIL_PCT)          # % sobre a caixa disponível
         if not amount:
@@ -257,6 +262,8 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
             "leverage": lev, "ref_price": fill_ref, "stop_price": stop,
             "entry_order_id": str(oid) if oid else None, "updated_at": datetime.now(timezone.utc)}]))
         cash -= amount
+        if gname:
+            groups[gname] += 1
         out.append({"ticker": t, "direction": d, "amount": amount, "ref_price": fill_ref, "stop": stop})
         if notify:
             warn = "\n⚠️ preço preso há 60 sessões (faixa < 6%) — possível OPA pendente" if a["pinned"] else ""
