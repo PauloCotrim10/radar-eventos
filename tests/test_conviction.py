@@ -118,6 +118,7 @@ def test_tightened_stop_never_loosens():
 
 
 def test_breakeven_all_at_plus_5pct():
+    cv._BEST.clear()
     st = _store()
     c = FakeClient(UP, NOW - timedelta(days=2))
     p = c.pos[0]
@@ -130,3 +131,24 @@ def test_breakeven_all_at_plus_5pct():
     assert cv.breakeven_all(st, c, now=NOW) == []                     # já em break-even: não repete
     p.update({"isBuy": False, "openRate": 100.0, "stopLossRate": 110.0, "unrealizedPnL": {"closeRate": 94.0}})
     assert cv.breakeven_all(st, c, now=NOW) == ["XYZ"] and c.stops[-1] == (11, 100.0, True)   # short
+
+
+
+def test_breakeven_when_peak_touched_between_checks():
+    """Caso do petróleo (2026-12-02): entrada 83,12, máximo de 1h 87,36 (+5,1%), preço agora 86,55 (+4,1%)."""
+    cv._BEST.clear()
+    st = _store()
+    c = FakeClient(UP, NOW - timedelta(days=1))
+    opened = (NOW - timedelta(days=1)).strftime("%Y-%m-%dT%H")
+    c.pos[0].update({"openRate": 83.12, "stopLossRate": 79.08, "unrealizedPnL": {"closeRate": 86.55},
+                     "openDateTime": opened + ":05:00Z"})
+    c.candles = lambda iid, interval, count: [
+        {"fromDate": f"{opened}:00:00Z", "high": 84.0, "low": 83.0, "close": 83.9},
+        {"fromDate": NOW.strftime("%Y-%m-%dT%H") + ":00:00Z", "high": 87.36, "low": 86.0, "close": 86.6}]
+    assert cv.breakeven_all(st, c, now=NOW) == ["XYZ"] and c.stops[-1] == (11, 83.12, True)
+    c.pos[0]["unrealizedPnL"]["closeRate"] = 86.0
+    c.pos[0]["stopLossRate"] = 79.0
+    cv._BEST.clear()
+    c.candles = lambda iid, interval, count: [{"fromDate": f"{opened}:00:00Z", "high": 86.9, "low": 83.0}]
+    n = len(c.stops)
+    assert cv.breakeven_all(st, c, now=NOW) == [] and len(c.stops) == n          # +4,5% no máximo: não mexe

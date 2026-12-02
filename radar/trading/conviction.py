@@ -161,23 +161,61 @@ def tightened_stop(direction: str, price: float, stop: float | None, dist: float
 BE_TRIGGER = 0.05   # regra permanente do utilizador (2026-12-02): +5% no preço a favor → stop para break-even
 
 
+_BEST: dict[str, float] = {}   # position_id → melhor preço a favor já visto desde a entrada (máximo long / mínimo short)
+
+
+def best_since_open(client, pid: str, iid: int, s: int, opened: str | None, price: float,
+                    now: datetime) -> float:
+    """Melhor preço a favor desde a abertura: máximos (long) / mínimos (short) das velas de 1h + preço atual.
+    1.ª vez por posição: lê o histórico desde a entrada; depois só as últimas 3 velas (picos entre verificações)."""
+    hours = 3
+    if pid not in _BEST:
+        try:
+            age_h = (now - datetime.fromisoformat(str(opened).replace("Z", "+00:00"))).total_seconds() / 3600
+            hours = int(min(1000, max(3, age_h + 2)))
+        except (TypeError, ValueError):
+            hours = 200
+    try:
+        rows = client.candles(iid, "OneHour", hours)
+    except Exception:  # noqa: BLE001
+        rows = []
+    start = str(opened or "")[:13]                              # só velas a partir da hora de entrada
+    vals = [float(r["high" if s > 0 else "low"]) for r in rows
+            if r.get("high") is not None and str(r.get("fromDate", ""))[:13] >= start]
+    cands = vals + [price] + ([_BEST[pid]] if pid in _BEST else [])
+    _BEST[pid] = max(cands) if s > 0 else min(cands)
+    return _BEST[pid]
+
+
 def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | None = None, notify=None) -> list[str]:
-    """TODAS as posições abertas (qualquer estratégia): preço ≥ 5% a favor desde a entrada e stop ainda do lado
-    da perda → stop (móvel) para o preço de entrada. Nunca afasta um stop que já esteja acima da entrada."""
+    """REGRA PERMANENTE: TODAS as posições abertas (qualquer estratégia) que TOCARAM +5% a favor desde a entrada
+    (máximo/mínimo das velas de 1h, não só o preço do momento — um pico entre verificações também conta) e com o
+    stop ainda do lado da perda → stop (móvel) para o preço de entrada. Nunca afasta um stop já acima da entrada."""
     now = now or datetime.now(timezone.utc)
     ensure(store)
     origin = origin_map(store)
     out = []
-    for p in client.portfolio().get("positions") or []:
+    pos = client.portfolio().get("positions") or []
+    live = {str(p.get("positionID")) for p in pos}
+    for k in [k for k in _BEST if k not in live]:
+        _BEST.pop(k, None)
+    for p in pos:
         pid, iid = str(p.get("positionID")), int(p.get("instrumentID"))
         s = 1 if p.get("isBuy") else -1
         entry = float(p.get("openRate") or 0)
         price = float((p.get("unrealizedPnL") or {}).get("closeRate") or 0)
         stop = float(p.get("stopLossRate") or 0) or None
-        if entry <= 0 or price <= 0 or s * (price / entry - 1) < trigger:
+        if entry <= 0 or price <= 0:
             continue
         if stop and s * (stop - entry) >= 0:                   # já em break-even ou melhor
             continue
+        best = best_since_open(client, pid, iid, s, p.get("openDateTime"), price, now)
+        if s * (best / entry - 1) < trigger:
+            continue
+        if s * (price - entry) <= 0:                           # voltou à entrada/perda: stop na entrada seria
+            diag.log_check(store, "posicoes", (origin.get(pid) or {}).get("ticker") or f"#{iid}", "break-even pendente",
+                           f"tocou {s * (best / entry - 1):+.1%} mas o preço ({price}) já está na entrada")
+            continue                                           # recusado; tenta na próxima verificação
         ticker = (origin.get(pid) or {}).get("ticker") or f"#{iid}"
         try:
             client.update_stop(int(pid), round(entry, 6), request_id=f"be|{pid}", trailing=True)
@@ -191,11 +229,13 @@ def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | No
                               [entry, now, pid])
             except Exception:  # noqa: BLE001 — registo auxiliar; o stop na eToro já foi movido
                 pass
-        diag.log_check(store, "posicoes", ticker, "BREAK-EVEN", f"{s * (price / entry - 1):+.1%}: stop {stop} → {entry}")
+        diag.log_check(store, "posicoes", ticker, "BREAK-EVEN",
+                       f"tocou {s * (best / entry - 1):+.1%} (agora {s * (price / entry - 1):+.1%}): stop {stop} → {entry}")
         out.append(ticker)
         if notify:
-            notify(f"🛡️ <b>{LABEL}</b> — {ticker} {'LONG' if s > 0 else 'SHORT'} está {s * (price / entry - 1):+.1%} "
-                   f"a favor: stop movido para break-even ({entry:g}). Já não pode dar perda.")
+            notify(f"🛡️ <b>{LABEL}</b> — {ticker} {'LONG' if s > 0 else 'SHORT'} chegou a {s * (best / entry - 1):+.1%} "
+                   f"a favor (agora {s * (price / entry - 1):+.1%}): stop movido para break-even ({entry:g}). "
+                   "Já não pode dar perda.")
     return out
 
 
