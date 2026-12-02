@@ -287,10 +287,14 @@ rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eT
 
 positions_review:                    # revisão diária das posições abertas com convicção 0–100 (decisão 2026-12-02)
   enabled: true                      # radar/trading/conviction.py — separador "📌 Posições abertas" no dashboard
-  close_below: 30                    # convicção abaixo disto conta como "dia fraco"
-  confirm_days: 2                    # dias fracos seguidos para fechar (evita fechar por um dia mau)
-  min_age_days: 3                    # nunca fecha posições com menos de 3 dias (dar tempo ao trade)
-  auto_close: true                   # fecha sozinho na conta DEMO para libertar caixa (false = só avisa)
+  close_below: 30                    # convicção abaixo disto → aperta o stop (decisão 2026-12-02: em vez de fechar)
+  breakeven_at: 0.05                 # REGRA PERMANENTE (2026-12-02): qualquer posição +5% a favor → stop para a entrada
+  tighten: true                      # aperta o stop móvel para tight_min–tight_max do preço atual (2.ª oportunidade)
+  tight_min: 0.02                    # distância = 1,5 × variação diária média (14 dias), limitada a [2%, 5%]
+  tight_max: 0.05
+  auto_close: false                  # fecho automático DESLIGADO (decisão 2026-12-02); true = fecha após confirm_days
+  confirm_days: 2                    # (só com auto_close) dias fracos seguidos para fechar
+  min_age_days: 3                    # (só com auto_close) nunca fecha posições com menos de 3 dias
 
 consol_orb:                          # consolidação contraída → direção pelo ORB → CFD 2x com stop MÓVEL 10% (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py

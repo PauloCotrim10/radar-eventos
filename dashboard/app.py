@@ -457,8 +457,9 @@ with tabs[11]:
 with tabs[12]:
     st.subheader("📌 Posições abertas na eToro DEMO — convicção 0 a 100")
     st.caption("Revista todos os dias às 16:20 NY (e atualizada de 4 em 4 h). Convicção = tendência diária (35) + gatilho "
-               "de 4h (25) + folga até ao stop (25) + impulso de 5 dias (15). Abaixo de 30 durante 2 revisões seguidas "
-               "(e com ≥ 3 dias) a posição é fechada para libertar caixa. Stop = stop móvel atual na eToro; alvo = "
+               "de 4h (25) + folga até ao stop (25) + impulso de 5 dias (15). Abaixo de 30 o stop móvel é APERTADO para "
+               "2–5% do preço atual (2.ª oportunidade para o sinal reverter; nunca se afasta). Stop = stop móvel atual "
+               "na eToro; alvo = "
                "referência de 3 R (o fecho da véspera no short de gaps). Conta virtual — não é aconselhamento.")
     if p_review.is_empty():
         st.info("Ainda sem revisão (corre 12 min depois de o radar arrancar).")
@@ -468,12 +469,13 @@ with tabs[12]:
         c[0].metric("Posições", p_review.height)
         c[1].metric("Convicção média", f"{p_review['conviction'].mean():.0f}/100")
         c[2].metric("Resultado aberto", f"${p_review['pnl'].sum():+,.0f}")
-        c[3].metric("Em vigilância (< 30)", p_review.filter(pl.col("conviction") < 30).height)
+        c[3].metric("Stop apertado (< 30)", p_review.filter(pl.col("conviction") < 30).height)
         if u is not None:
             st.caption(f"Atualizado às {u.astimezone():%d/%m %H:%M}")
         view = p_review.sort("conviction").select(
             "ticker", "strategy", "direction", "conviction", "action", "entry", "price", "stop", "target", "pnl",
-            "pnl_pct", "margin", "leverage", "c_trend", "c_4h", "c_cushion", "c_mom", "why", "opened_at")
+            "pnl_pct", "margin", "leverage", "c_trend", "c_4h", "c_cushion", "c_mom", "why", "opened_at",
+            *[c for c in ("tight_pct", "tightened_at") if c in p_review.columns])
         st.dataframe(view, use_container_width=True, hide_index=True, height=600, column_config={
             "ticker": "Ativo", "strategy": "Estratégia", "direction": "Sentido",
             "conviction": st.column_config.ProgressColumn("Convicção", min_value=0, max_value=100, format="%d"),
@@ -482,7 +484,9 @@ with tabs[12]:
             "pnl_pct": st.column_config.NumberColumn("Resultado % margem", format="percent"),
             "margin": st.column_config.NumberColumn("Margem $", format="%.0f"), "leverage": "Alav.",
             "c_trend": "Tendência /35", "c_4h": "4h /25", "c_cushion": "Folga /25", "c_mom": "Impulso /15",
-            "why": "O que pesa contra", "opened_at": "Aberta em"})
+            "why": "O que pesa contra", "opened_at": "Aberta em",
+            "tight_pct": st.column_config.NumberColumn("Stop apertado a", format="percent"),
+            "tightened_at": "Apertado em"})
     if not p_closes.is_empty():
         st.markdown("**Fechadas por convicção baixa**")
         st.dataframe(p_closes.sort("closed_at", descending=True), use_container_width=True, hide_index=True)

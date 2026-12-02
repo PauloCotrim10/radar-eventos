@@ -34,7 +34,7 @@ def test_target_reference():
 
 class FakeClient:
     def __init__(self, closes, opened):
-        self.closes, self.closed = closes, []
+        self.closes, self.closed, self.stops = closes, [], []
         self.pos = [{"positionID": 11, "instrumentID": 5, "isBuy": True, "openRate": 110.0, "amount": 1000.0,
                      "leverage": 2, "stopLossRate": 100.0, "openDateTime": opened.isoformat().replace("+00:00", "Z"),
                      "unrealizedPnL": {"pnL": -150.0, "closeRate": 101.0}}]
@@ -47,6 +47,11 @@ class FakeClient:
 
     def close_position(self, pid, iid):
         self.closed.append(pid)
+        return {}
+
+    def update_stop(self, pid, rate, request_id=None, trailing=False):
+        self.stops.append((pid, rate, trailing))
+        self.pos[0]["stopLossRate"] = rate
         return {}
 
 
@@ -63,11 +68,11 @@ def test_review_closes_only_after_confirm_days_and_min_age():
     st = _store()
     c = FakeClient(DOWN, NOW - timedelta(days=10))
     msgs = []
-    r1 = cv.review(st, c, now=NOW, notify=msgs.append)
+    r1 = cv.review(st, c, now=NOW, notify=msgs.append, auto_close=True, tighten=False)
     assert r1["strategy"][0] == "Tendência" and r1["ticker"][0] == "XYZ" and not c.closed
-    cv.review(st, c, now=NOW + timedelta(hours=4), count_day=False)          # atualização: não conta dia
+    cv.review(st, c, now=NOW + timedelta(hours=4), count_day=False, auto_close=True, tighten=False)
     assert not c.closed
-    cv.review(st, c, now=NOW + timedelta(days=1), notify=msgs.append)        # 2.º dia fraco → fecha
+    cv.review(st, c, now=NOW + timedelta(days=1), notify=msgs.append, auto_close=True, tighten=False)
     assert c.closed == [11] and msgs and "fechei XYZ" in msgs[0]
     assert st.query("SELECT status FROM tf_trades")["status"][0] == "closed"
     assert st.query("SELECT * FROM position_closes").height == 1
@@ -77,7 +82,7 @@ def test_review_never_closes_young_positions():
     st = _store()
     c = FakeClient(DOWN, NOW - timedelta(days=1))
     for d in range(2):
-        cv.review(st, c, now=NOW + timedelta(days=d))
+        cv.review(st, c, now=NOW + timedelta(days=d), auto_close=True, tighten=False)
     assert not c.closed
 
 
@@ -87,3 +92,41 @@ def test_daily_trend_filter_for_247():
     ok, why = daily_trend_ok(DOWN)
     assert not ok and "MM20" in why
     assert daily_trend_ok(UP[:10])[0]          # sem histórico: não bloqueia
+
+
+def test_low_conviction_tightens_stop_instead_of_closing():
+    st = _store()
+    c = FakeClient(DOWN, NOW - timedelta(days=10))
+    c.pos[0]["stopLossRate"] = 90.0                            # stop a ~11% do preço (101)
+    msgs = []
+    for d in range(3):                                         # 3 dias fracos: nunca fecha (auto_close desligado)
+        r = cv.review(st, c, now=NOW + timedelta(days=d), notify=msgs.append)
+    assert not c.closed
+    assert len(c.stops) == 1                                   # aperta uma vez; depois "já apertado"
+    pid, rate, trailing = c.stops[0]
+    assert pid == 11 and trailing and 101 * 0.95 <= rate <= 101 * 0.98
+    assert "já apertado" in r["action"][0] and "2.ª oportunidade" in msgs[0]
+
+
+def test_tightened_stop_never_loosens():
+    assert cv.tightened_stop("long", 100, 99, 0.03) is None    # stop atual já mais perto
+    assert cv.tightened_stop("long", 100, 90, 0.03) == 97.0
+    assert cv.tightened_stop("short", 100, 110, 0.03) == 103.0
+    assert cv.tightened_stop("short", 100, 101, 0.03) is None
+    assert cv.tight_distance(UP) == 0.02 and cv.tight_distance(None) == 0.035
+
+
+
+def test_breakeven_all_at_plus_5pct():
+    st = _store()
+    c = FakeClient(UP, NOW - timedelta(days=2))
+    p = c.pos[0]
+    p.update({"openRate": 100.0, "stopLossRate": 90.0, "unrealizedPnL": {"closeRate": 104.9}})
+    assert cv.breakeven_all(st, c, now=NOW) == []                     # +4,9%: ainda não
+    p["unrealizedPnL"]["closeRate"] = 105.2
+    msgs = []
+    assert cv.breakeven_all(st, c, now=NOW, notify=msgs.append) == ["XYZ"]
+    assert c.stops == [(11, 100.0, True)] and "break-even" in msgs[0]
+    assert cv.breakeven_all(st, c, now=NOW) == []                     # já em break-even: não repete
+    p.update({"isBuy": False, "openRate": 100.0, "stopLossRate": 110.0, "unrealizedPnL": {"closeRate": 94.0}})
+    assert cv.breakeven_all(st, c, now=NOW) == ["XYZ"] and c.stops[-1] == (11, 100.0, True)   # short

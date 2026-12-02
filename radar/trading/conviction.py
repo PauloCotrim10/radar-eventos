@@ -1,9 +1,12 @@
 """Revisão diária das POSIÇÕES ABERTAS na eToro DEMO, com uma convicção de 0 a 100 (pedido do utilizador, 2026-12-02).
 
 Para cada posição aberta: estratégia que a abriu, preço de entrada e atual, stop (o stop móvel atual da eToro),
-alvo de referência, resultado e convicção. Se a convicção ficar abaixo de `close_below` em `confirm_days` revisões
-diárias seguidas (e a posição tiver pelo menos `min_age_days`), a posição é FECHADA para libertar a caixa para
-operações de maior convicção — sem esperar pelo stop ou pelo alvo. SÓ conta DEMO (virtual).
+alvo de referência, resultado e convicção. SÓ conta DEMO (virtual).
+
+Convicção abaixo de `close_below` (decisão do utilizador 2026-12-02, substitui o fecho automático): em vez de fechar,
+APERTA o stop móvel para 2%–5% do preço atual — uma "segunda oportunidade" para o sinal reverter, com pouco a perder.
+A distância é 1,5 × a variação diária média dos últimos 14 dias, limitada a [2%, 5%]; o stop só se aproxima do
+preço, nunca se afasta. O fecho automático (auto_close) continua disponível na configuração, desligado.
 
 Convicção = soma de 4 componentes (no sentido da posição; para um short tudo é invertido):
   tendência diária   0–35  fecho > MM20 (12) · MM20 a subir (8) · fecho > MM50 (8) · MM50 a subir (7)
@@ -38,6 +41,8 @@ CREATE TABLE IF NOT EXISTS position_review (
     pnl DOUBLE, pnl_pct DOUBLE, conviction INTEGER, c_trend INTEGER, c_4h INTEGER, c_cushion INTEGER, c_mom INTEGER,
     why VARCHAR, low_days INTEGER, last_eval DATE, action VARCHAR, updated_at TIMESTAMPTZ
 );
+ALTER TABLE position_review ADD COLUMN IF NOT EXISTS tight_pct DOUBLE;          -- stop apertado a x% do preço
+ALTER TABLE position_review ADD COLUMN IF NOT EXISTS tightened_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS position_closes (
     position_id VARCHAR PRIMARY KEY, ticker VARCHAR, strategy VARCHAR, closed_at TIMESTAMPTZ, conviction INTEGER,
     pnl DOUBLE, pnl_pct DOUBLE, why VARCHAR
@@ -137,6 +142,63 @@ def score(direction: str, entry: float, price: float, stop: float | None, stop_p
             "why": "; ".join(weak) if weak else "tudo a favor"}
 
 
+def tight_distance(daily: list[float] | None, lo: float = 0.02, hi: float = 0.05) -> float:
+    """1,5 × a variação diária média (14 dias), limitada a [lo, hi]; sem histórico → meio do intervalo."""
+    if not daily or len(daily) < 15:
+        return round((lo + hi) / 2, 4)
+    moves = [abs(daily[i] / daily[i - 1] - 1) for i in range(len(daily) - 14, len(daily))]
+    return round(min(hi, max(lo, 1.5 * sum(moves) / len(moves))), 4)
+
+
+def tightened_stop(direction: str, price: float, stop: float | None, dist: float) -> float | None:
+    """Novo stop a `dist` do preço, só se ficar MAIS perto do que o atual (nunca afasta o stop)."""
+    new = price * (1 - dist) if direction == "long" else price * (1 + dist)
+    if stop and (new <= stop * 1.001 if direction == "long" else new >= stop * 0.999):
+        return None
+    return round(new, 6)
+
+
+BE_TRIGGER = 0.05   # regra permanente do utilizador (2026-12-02): +5% no preço a favor → stop para break-even
+
+
+def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | None = None, notify=None) -> list[str]:
+    """TODAS as posições abertas (qualquer estratégia): preço ≥ 5% a favor desde a entrada e stop ainda do lado
+    da perda → stop (móvel) para o preço de entrada. Nunca afasta um stop que já esteja acima da entrada."""
+    now = now or datetime.now(timezone.utc)
+    ensure(store)
+    origin = origin_map(store)
+    out = []
+    for p in client.portfolio().get("positions") or []:
+        pid, iid = str(p.get("positionID")), int(p.get("instrumentID"))
+        s = 1 if p.get("isBuy") else -1
+        entry = float(p.get("openRate") or 0)
+        price = float((p.get("unrealizedPnL") or {}).get("closeRate") or 0)
+        stop = float(p.get("stopLossRate") or 0) or None
+        if entry <= 0 or price <= 0 or s * (price / entry - 1) < trigger:
+            continue
+        if stop and s * (stop - entry) >= 0:                   # já em break-even ou melhor
+            continue
+        ticker = (origin.get(pid) or {}).get("ticker") or f"#{iid}"
+        try:
+            client.update_stop(int(pid), round(entry, 6), request_id=f"be|{pid}", trailing=True)
+        except Exception as exc:  # noqa: BLE001 — tenta outra vez na hora seguinte
+            diag.log_check(store, "posicoes", ticker, "break-even falhou", str(exc)[:200])
+            continue
+        o = origin.get(pid) or {}
+        if o.get("table") in ("rsi_trades", "tf_trades", "consol_trades"):
+            try:
+                store.execute(f"UPDATE {o['table']} SET stop_price = ?, updated_at = ? WHERE position_id = ?",
+                              [entry, now, pid])
+            except Exception:  # noqa: BLE001 — registo auxiliar; o stop na eToro já foi movido
+                pass
+        diag.log_check(store, "posicoes", ticker, "BREAK-EVEN", f"{s * (price / entry - 1):+.1%}: stop {stop} → {entry}")
+        out.append(ticker)
+        if notify:
+            notify(f"🛡️ <b>{LABEL}</b> — {ticker} {'LONG' if s > 0 else 'SHORT'} está {s * (price / entry - 1):+.1%} "
+                   f"a favor: stop movido para break-even ({entry:g}). Já não pode dar perda.")
+    return out
+
+
 def target_for(strategy: str, direction: str, entry: float, prev_close: float | None) -> float:
     if strategy == "Short de gaps" and prev_close:
         return float(prev_close)
@@ -155,9 +217,10 @@ def _closes(client, iid: int, interval: str, count: int) -> list[float]:
 
 
 def review(store, client, now: datetime | None = None, notify=None, *, close_below: int = 30, confirm_days: int = 2,
-           min_age_days: int = 3, auto_close: bool = True, count_day: bool = True) -> pl.DataFrame:
-    """Revê todas as posições abertas; fecha as de convicção baixa persistente. count_day=False (ex.: arranque)
-    atualiza a tabela mas não conta para os dias seguidos de convicção baixa nem fecha nada."""
+           min_age_days: int = 3, auto_close: bool = False, count_day: bool = True, tighten: bool = True,
+           tight_min: float = 0.02, tight_max: float = 0.05) -> pl.DataFrame:
+    """Revê todas as posições abertas; convicção < close_below → aperta o stop (tighten) e, só se auto_close,
+    fecha as de convicção baixa persistente. count_day=False (atualizações de 4 em 4 h) não conta dias nem fecha."""
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(timezone.utc).date()
     ensure(store)
@@ -179,8 +242,8 @@ def review(store, client, now: datetime | None = None, notify=None, *, close_bel
         margin = float(p.get("amount") or 0)
         pnl = float(u.get("pnL") or 0)
         sp = STOP_PCT.get(strategy, DEFAULT_STOP)
-        sc = score(direction, entry, price, stop, sp, _closes(client, iid, "OneDay", 80),
-                   _closes(client, iid, "FourHours", 40))
+        daily = _closes(client, iid, "OneDay", 80)
+        sc = score(direction, entry, price, stop, sp, daily, _closes(client, iid, "FourHours", 40))
         old = prev.get(pid) or {}
         low = int(old.get("low_days") or 0)
         if count_day and old.get("last_eval") != today:
@@ -191,8 +254,27 @@ def review(store, client, now: datetime | None = None, notify=None, *, close_bel
         opened_at = datetime.fromisoformat(str(opened).replace("Z", "+00:00")) if opened else None
         age = (now - opened_at).days if opened_at else 0
         action = "manter"
+        tight_pct, tightened_at = old.get("tight_pct"), old.get("tightened_at")
         if sc["conviction"] < close_below:
             action = f"vigiar ({low}/{confirm_days} dias abaixo de {close_below})"
+            if tighten:
+                dist = tight_distance(daily, tight_min, tight_max)
+                new = tightened_stop(direction, price, stop, dist)
+                if new is None:
+                    action = f"stop já apertado ({abs(price / stop - 1):.1%} do preço) — 2.ª oportunidade" if stop else action
+                else:
+                    try:
+                        client.update_stop(int(pid), new, request_id=f"tight|{pid}|{now:%Y%m%d%H}", trailing=True)
+                        action = f"stop APERTADO a {dist:.1%} do preço (2.ª oportunidade)"
+                        diag.log_check(store, "posicoes", ticker, "STOP APERTADO",
+                                       f"convicção {sc['conviction']}: stop {stop} → {new:.4f} ({dist:.1%}); {sc['why']}")
+                        if notify:
+                            notify(f"🪢 <b>{LABEL}</b> — {ticker} ({strategy}) com convicção {sc['conviction']}/100 "
+                                   f"({sc['why']}). Stop móvel apertado de {stop} para {new:.4f} ({dist:.1%} do preço): "
+                                   "2.ª oportunidade para o sinal reverter.")
+                        stop, tight_pct, tightened_at = new, dist, now
+                    except Exception as exc:  # noqa: BLE001
+                        action = f"aperto do stop recusado: {str(exc)[:120]}"
         if auto_close and count_day and low >= confirm_days and age >= min_age_days:
             try:
                 client.close_position(int(pid), iid)
@@ -215,7 +297,7 @@ def review(store, client, now: datetime | None = None, notify=None, *, close_bel
                      "target": target_for(strategy, direction, entry, o.get("prev_close")), "margin": margin,
                      "leverage": int(p.get("leverage") or 1), "pnl": pnl, "pnl_pct": pnl / margin if margin else None,
                      **sc, "low_days": low, "last_eval": today if count_day else old.get("last_eval"),
-                     "action": action, "updated_at": now})
+                     "action": action, "tight_pct": tight_pct, "tightened_at": tightened_at, "updated_at": now})
     store.execute("DELETE FROM position_review")
     if rows:
         keep = [r for r in rows if not r["action"].startswith("FECHADA")]

@@ -173,15 +173,15 @@ class FakeBE(FakeEtoro):
         self.stops.append((pid, rate))
 
 
-def test_breakeven_moves_stop_once_at_plus_10pct():
+def test_breakeven_moves_stop_once_at_plus_5pct():
     st = Store(":memory:")
     rl.ensure(st)
     st.upsert_df("rsi_trades", pl.DataFrame([{"trade_id": "s-1", "setup_id": "s", "leg": 1, "ticker": "AAA", "status": "open",
                                               "instrument_id": 1, "position_id": "9001", "entry_fill": 20.0,
                                               "stop_price": 18.0, "amount": 2211.25}]))
-    c = FakeBE(price=21.9)                                       # +9,5% → ainda não
+    c = FakeBE(price=20.9)                                       # +4,5% → ainda não
     assert rl.breakeven(st, c, now=NOW) == [] and c.stops == []
-    c.price = 22.0                                               # +10% → stop para 20,00
+    c.price = 21.0                                               # +5% → stop para 20,00
     msgs = []
     assert rl.breakeven(st, c, now=NOW, notify=msgs.append) == ["AAA"] and c.stops == [("9001", 20.0)]
     assert st.one("SELECT stop_price FROM rsi_trades")[0] == 20.0 and "break-even" in msgs[0]

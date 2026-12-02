@@ -132,11 +132,19 @@ def poll_dod(store, dod, aliases, name_index, max_age_days: int = 5) -> dict:
     known = set(store.query("SELECT event_key FROM raw_events WHERE source = 'dod' AND dataset = 'contracts' "
                             "AND event_key IN (SELECT unnest(?))", [keys])["event_key"].to_list()) if keys else set()
     now = datetime.now(timezone.utc)
-    out, n_awards, n_mapped = [], 0, 0
+    out, n_awards, n_mapped, blocked = [], 0, 0, 0
     for a in arts:
         if a["url"] in known or not a["published"] or now - a["published"] > timedelta(days=max_age_days):
             continue
-        awards = dod.article_awards(a["url"])
+        try:
+            awards = dod.article_awards(a["url"])
+        except Exception as exc:  # noqa: BLE001
+            # 2026-12-02: o war.gov passou a recusar (403) as páginas dos artigos a clientes automáticos; o RSS só
+            # traz títulos. Não se contorna o bloqueio: o artigo fica por ler (tenta de novo no próximo ciclo).
+            if str(getattr(exc, "status", "")) in ("401", "403"):
+                blocked += 1
+                continue
+            raise
         rows = dod_rows_from_awards(awards, a["published"], a["url"], aliases, name_index)
         n_awards += len(awards)
         n_mapped += len(rows)
@@ -147,8 +155,8 @@ def poll_dod(store, dod, aliases, name_index, max_age_days: int = 5) -> dict:
         store.upsert_df("raw_events", pl.DataFrame(out, schema={
             "source": pl.Utf8, "dataset": pl.Utf8, "event_key": pl.Utf8, "ticker": pl.Utf8, "event_date": pl.Date,
             "public_date": pl.Date, "payload": pl.Utf8, "ingested_at": pl.Datetime("us", "UTC")}))
-    log.info("dod_poll", articles=len(out), awards=n_awards, mapped=n_mapped)
-    return {"articles": len(out), "awards": n_awards, "mapped": n_mapped}
+    log.info("dod_poll", articles=len(out), awards=n_awards, mapped=n_mapped, blocked=blocked)
+    return {"articles": len(out), "awards": n_awards, "mapped": n_mapped, "blocked": blocked}
 
 
 def dod_contract_rows(store, days: int = 10, today: date | None = None) -> pl.DataFrame:

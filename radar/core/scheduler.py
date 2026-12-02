@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -127,6 +128,8 @@ def build_scheduler(radar) -> BlockingScheduler:
                       id="positions:review", misfire_grace_time=3600)            # revisão diária (conta dias e fecha)
         sched.add_job(radar.positions_review, CronTrigger(hour="0,4,8,12,16,20", minute=30, timezone="UTC"),
                       kwargs={"count_day": False}, id="positions:refresh", misfire_grace_time=600)
+        sched.add_job(radar.positions_breakeven, CronTrigger(minute="*/15"), id="positions:breakeven",
+                      next_run_time=datetime.now(sched.timezone) + timedelta(minutes=1))   # +5% → break-even
         sched.add_job(radar.positions_review, kwargs={"count_day": False}, id="positions:startup",
                       next_run_time=datetime.now(sched.timezone) + timedelta(minutes=12))
     if radar.consol_cfg().get("enabled"):   # consolidação + ORB (eToro DEMO, trailing 10%), decisão 2026-11-29
@@ -166,6 +169,10 @@ def build_scheduler(radar) -> BlockingScheduler:
     sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=23, minute=15),
                   id="prices:daily")
     sched.add_job(radar.health_check, IntervalTrigger(hours=1), id="health")
+    from radar.core.maintenance import ensure_dashboard   # dashboard sempre em http://localhost:8501 (2026-12-02)
+    root = Path(__file__).resolve().parents[2]
+    sched.add_job(lambda: ensure_dashboard(root, radar.s.log_dir), IntervalTrigger(minutes=5), id="dashboard:ensure",
+                  next_run_time=datetime.now(sched.timezone) + timedelta(seconds=30))
     # robustez (Dia 5): heartbeat para o vigilante externo, backup diário, limpeza de cache, avisos de jobs
     from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED, EVENT_JOB_MISSED
 

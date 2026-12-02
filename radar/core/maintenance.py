@@ -103,3 +103,40 @@ class JobErrorNotifier:
             self.radar.send_system(f"⚠️ <b>Radar</b>: o job <code>{job_id}</code> falhou — {msg}")
         except Exception:  # noqa: BLE001
             pass
+
+
+
+# ------------------------------------------------------------------------------------------ dashboard sempre ligado
+def dashboard_up(port: int = 8501) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://localhost:{port}/_stcore/health", timeout=3) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ensure_dashboard(root: Path, log_dir: Path, port: int = 8501, python: str | None = None) -> bool:
+    """Arranca o dashboard (Streamlit, sem janela, separado deste processo) se http://localhost:8501 não responder.
+    Chamado pelo radar a cada 5 min e pelo vigilante: o atalho / o link do browser funcionam sempre, mesmo depois
+    de reiniciar o PC ou o radar. Devolve True se teve de o arrancar."""
+    import subprocess
+    import sys
+    if dashboard_up(port):
+        return False
+    log_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [python or sys.executable, "-m", "streamlit", "run", str(Path(root) / "dashboard" / "app.py"),
+           "--server.headless", "true", "--server.port", str(port), "--server.address", "localhost",
+           "--browser.gatherUsageStats", "false"]
+    out, err = open(log_dir / "dashboard.out.log", "ab"), open(log_dir / "dashboard.err.log", "ab")
+    detached, new_group, breakaway = 0x08, 0x200, 0x01000000
+    for flags in (detached | new_group | breakaway, detached | new_group):   # sai do "job" da tarefa agendada se der
+        try:
+            subprocess.Popen(cmd, cwd=str(root), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                             creationflags=flags, close_fds=True)
+            log.info("dashboard_started", port=port)
+            return True
+        except OSError:
+            continue
+    log.error("dashboard_start_failed")
+    return False

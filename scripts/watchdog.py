@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from radar.alerts.telegram import TelegramNotifier  # noqa: E402
 from radar.core.config import settings  # noqa: E402
-from radar.core.maintenance import heartbeat_age  # noqa: E402
+from radar.core.maintenance import ensure_dashboard, heartbeat_age  # noqa: E402
 
 STALE_MIN = 20
 
@@ -50,6 +50,10 @@ def main() -> int:
                     "Tentei reiniciar a tarefa RadarEventos. O PC está ligado e sem suspensão?")
             state["last_alert"] = now.isoformat()
     state_f.write_text(json.dumps(state), encoding="utf-8")
+    try:   # o dashboard também fica sempre ligado (http://localhost:8501)
+        ensure_dashboard(Path(__file__).resolve().parents[1], s.log_dir)
+    except Exception:  # noqa: BLE001
+        pass
     return 0
 
 

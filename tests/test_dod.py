@@ -69,7 +69,7 @@ def test_poll_dod_and_contracts_signal(store, monkeypatch):
     idx = build_name_index({"ACME": "Acme Widgets Inc"})
     dod = FakeDod()
     r = poll_dod(store, dod, aliases, idx)
-    assert r == {"articles": 1, "awards": 3, "mapped": 2}
+    assert r == {"articles": 1, "awards": 3, "mapped": 2, "blocked": 0}
     assert poll_dod(store, dod, aliases, idx)["articles"] == 0 and dod.pages == 1  # artigo já lido
     rows = dod_contract_rows(store, today=date(2026, 11, 26))
     assert sorted(rows["Ticker"].to_list()) == ["ACME", "NOC"]
@@ -85,3 +85,19 @@ def test_poll_dod_and_contracts_signal(store, monkeypatch):
 def test_dod_rows_skip_unmapped():
     rows = dod_rows_from_awards(parse_awards(PAGE), PUB, "u", load_aliases("dod_aliases.yaml"), {})
     assert [r["Ticker"] for r in rows] == ["NOC"] and rows[0]["Source"] == "dod:contracts"
+
+
+
+def test_poll_dod_skips_blocked_articles(store):
+    from datetime import datetime, timezone
+
+    from radar.sources.base import SourceError
+
+    class Blocked:
+        def recent_articles(self):
+            return [{"title": "Contracts for Dec. 1", "url": "https://x/a1", "published": datetime.now(timezone.utc)}]
+
+        def article_awards(self, url):
+            raise SourceError("dod", 403, url)
+    r = poll_dod(store, Blocked(), [], {})
+    assert r["blocked"] == 1 and r["articles"] == 0

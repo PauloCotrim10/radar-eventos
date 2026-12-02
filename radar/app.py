@@ -434,6 +434,21 @@ class Radar:
     def positions_cfg(self) -> dict:
         return self.s.get("positions_review", {}) or {}
 
+    def positions_breakeven(self) -> list[str]:
+        """Regra permanente (2026-12-02): qualquer posição +5% a favor → stop para break-even."""
+        if not self.positions_cfg().get("enabled"):
+            return []
+        from radar.trading import conviction as cv
+        try:
+            moved = cv.breakeven_all(self.store, self._rsi_client(), trigger=float(self.positions_cfg().get("breakeven_at", 0.05)),
+                                     notify=self.send_system)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("positions:breakeven", ok=False, error=str(exc))
+            log.error("positions_breakeven_failed", error=str(exc)[:300])
+            return []
+        self.store.record_health("positions:breakeven", ok=True, rows=len(moved))
+        return moved
+
     def positions_review(self, count_day: bool = True) -> dict:
         """Convicção 0–100 de cada posição aberta; fecha as de convicção baixa persistente (decisão 2026-12-02).
         count_day=False: só atualiza o separador (não conta dias nem fecha)."""
@@ -444,19 +459,27 @@ class Radar:
         try:
             df = cv.review(self.store, self._rsi_client(), notify=self.send_system,
                            close_below=int(cfg.get("close_below", 30)), confirm_days=int(cfg.get("confirm_days", 2)),
-                           min_age_days=int(cfg.get("min_age_days", 3)), auto_close=bool(cfg.get("auto_close", True)),
-                           count_day=count_day)
+                           min_age_days=int(cfg.get("min_age_days", 3)), auto_close=bool(cfg.get("auto_close", False)),
+                           count_day=count_day, tighten=bool(cfg.get("tighten", True)),
+                           tight_min=float(cfg.get("tight_min", 0.02)), tight_max=float(cfg.get("tight_max", 0.05)))
         except Exception as exc:  # noqa: BLE001
             self.store.record_health("positions:review", ok=False, error=str(exc))
             log.error("positions_review_failed", error=str(exc)[:300])
             return {}
         self.store.record_health("positions:review", ok=True, rows=df.height)
         if count_day and not df.is_empty():
-            d = df.sort("conviction")
-            lines = [f"📌 <b>Posições abertas (DEMO)</b> — {d.height}, convicção média {d['conviction'].mean():.0f}/100. "
-                     f"Fecho automático abaixo de {cfg.get('close_below', 30)} durante {cfg.get('confirm_days', 2)} dias."]
-            for r in d.head(8).iter_rows(named=True):
-                lines.append(f"• {r['ticker']} ({r['strategy']}) {r['conviction']}/100 · ${r['pnl']:+,.0f} · {r['action']}")
+            # resumo diário do separador "Posições abertas" (pedido do utilizador 2026-12-02): TODAS as posições,
+            # com convicção e direção, da maior para a menor convicção
+            d = df.sort("conviction", descending=True)
+            lo = int(cfg.get("close_below", 30))
+            lines = [f"📌 <b>Posições abertas eToro DEMO</b> — {d.height} · convicção média {d['conviction'].mean():.0f}/100 · "
+                     f"resultado aberto ${d['pnl'].sum():+,.0f}"]
+            for r in d.iter_rows(named=True):
+                icon = "🟢" if r["conviction"] >= 60 else "🟡" if r["conviction"] >= lo else "🔴"
+                way = "LONG" if r["direction"] == "long" else "SHORT"
+                extra = " · stop apertado" if r.get("tight_pct") else ""
+                lines.append(f"{icon} {r['ticker']} {way} — {r['conviction']}/100 · ${r['pnl']:+,.0f} · {r['strategy']}{extra}")
+            lines.append(f"🔴 &lt; {lo}: stop móvel apertado para 2–5% do preço (2.ª oportunidade).")
             self.send_system("\n".join(lines))
         return {"positions": df.height}
 
@@ -724,6 +747,14 @@ class Radar:
             log.error("dod_poll_failed", error=str(exc)[:300])
             return 0
         self.store.record_health("dod:contracts", ok=True, rows=res["awards"])
+        if res.get("blocked"):   # site recusa acesso automático: um aviso por dia, sem repetir de hora a hora
+            today = datetime.now(timezone.utc).date()
+            if getattr(self, "_dod_blocked_day", None) != today:
+                self._dod_blocked_day = today
+                self.send_system(f"ℹ️ <b>Contratos do DoD</b>: o war.gov está a recusar (403) o acesso automático às páginas "
+                                 f"dos contratos ({res['blocked']} artigo(s) por ler). O radar continua a tentar a cada "
+                                 "30 min, sem alertas repetidos; os sinais de contratos do DoD ficam parados até o site "
+                                 "voltar a permitir.")
         if res["mapped"]:
             self.run_module("contracts")
         return res["mapped"]
@@ -907,15 +938,23 @@ class Radar:
 
     # ------------------------------------------------------------------ saúde
     def health_check(self) -> list[str]:
+        """Aviso de fontes com falhas — cada fonte no máximo uma vez a cada 24 h (antes: de hora a hora)."""
         problems = []
         stale_h = float(self.s.get("alerts.source_stale_hours", 36))
         now = datetime.now(timezone.utc)
+        sent = getattr(self, "_health_sent", None)
+        if sent is None:
+            sent = self._health_sent = {}
         for r in self.store.query("SELECT * FROM source_health").iter_rows(named=True):
+            if r["source"] in sent and now - sent[r["source"]] < timedelta(hours=24):
+                continue
             if (r["consecutive_failures"] or 0) >= 3:
                 problems.append(f"❌ {r['source']}: {r['consecutive_failures']} falhas seguidas — {r['last_error']}")
+                sent[r["source"]] = now
             elif r["last_nonempty"] and not r["source"].startswith(("money_flow:", "sec:", "dod:", "social", "paper:", "report:", "job:",
                                                                          "structural", "altdata", "watchlist")) and (now - r["last_nonempty"]).total_seconds() > stale_h * 3600:
                 problems.append(f"⚠️ {r['source']}: sem dados há mais de {stale_h:.0f}h")
+                sent[r["source"]] = now
         if problems:
             self.send_system("<b>Saúde das fontes</b>\n" + "\n".join(problems))
         return problems
