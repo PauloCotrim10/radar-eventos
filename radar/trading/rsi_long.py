@@ -41,6 +41,7 @@ import polars as pl
 
 from radar.core.logging import get_logger
 from radar.paper.brokers import NYSE_HOLIDAYS, us_extended_open
+from radar.trading import diag
 from radar.trading.etoro_util import margin_from_cash, tradable
 
 log = get_logger("trading.rsi_long")
@@ -309,7 +310,7 @@ def _is247(row: dict, assets_247: set[str]) -> bool:
 
 
 def check(store, client, bars_fn, now: datetime | None = None, notify=None, *, assets_247=None,
-          bars247_fn=None, only: str | None = None) -> list[dict]:
+          bars247_fn=None, only: str | None = None, market=None) -> list[dict]:
     """Uma verificação: entradas (MM11 4h) e reforços (MM20 8h) para os tickers armados.
     bars_fn(ticker) → barras de 1 hora (últimas semanas) de uma ação; bars247_fn(símbolo) → (barras 4h, barras 8h)
     de um ativo 24/7. only: None (tudo) | "stock" | "247". Ações só das 4:00 às 20:00 NY; 24/7 a qualquer hora
@@ -356,6 +357,11 @@ def check(store, client, bars_fn, now: datetime | None = None, notify=None, *, a
         if not (want1 or want2):
             continue
         cls = A247 if _is247(a, assets_247) else STOCK
+        if cls == STOCK and market is not None:        # ações: só com o mercado (SPY) a favor — 2026-12-02
+            mok, mwhy = market.allows("long")
+            if not mok:
+                diag.log_check(store, "rsi", t, "mercado bloqueia", mwhy)
+                continue
         if cls == A247:
             bb = bars247_fn(t)
             if not bb or bb[0].is_empty():

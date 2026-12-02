@@ -342,7 +342,8 @@ class Radar:
                 today = _date.today()
                 rsi_long.check(self.store, c, lambda t: rsi_long.fetch_hourly(m, t, today - _td(days=45), today),
                                notify=self.send_system, assets_247=self.assets_247(),
-                               bars247_fn=lambda t: rsi_long.bars_247(c, t), only=only)
+                               bars247_fn=lambda t: rsi_long.bars_247(c, t), only=only,
+                               market=self.market_regime(m) if only in (None, "stock") else None)
             elif step == "reconcile":
                 rsi_long.reconcile(self.store, c, notify=self.send_system)
                 rsi_long.breakeven(self.store, c, notify=self.send_system)
@@ -350,6 +351,44 @@ class Radar:
         except Exception as exc:  # noqa: BLE001
             self.store.record_health(f"rsi_long:{step}" + (f":{only}" if only else ""), ok=False, error=str(exc))
             log.error("rsi_long_failed", step=step, error=str(exc)[:300])
+
+    # ------------------------------------------------------------------ regime do mercado (SPY) — 2026-12-02
+    def market_regime(self, m=None):
+        """Regime do SPY agora (tendência diária + variação do dia) para filtrar as entradas em ações; None = desligado.
+        Fechos diários da base (sessões anteriores a hoje em NY) + preço atual da Massive (snapshot; fallback: 1 h)."""
+        cfg = self.s.get("market_regime", {}) or {}
+        if not cfg.get("enabled", True):
+            return None
+        from datetime import datetime as _dt, timedelta as _td
+        from zoneinfo import ZoneInfo
+
+        from radar.trading import market_regime as mr
+        today = _dt.now(ZoneInfo("America/New_York")).date()
+        closes = self.store.query("SELECT close FROM prices_daily WHERE ticker = 'SPY' AND date < ? AND date >= ? "
+                                  "ORDER BY date", [today, today - _td(days=130)])["close"].to_list()
+        price = None
+        try:
+            if m is None:
+                from radar.sources.massive import MassiveSource
+                m = MassiveSource(self.s.secrets.massive_api_key)
+            js = (m.get_json("/v2/snapshot/locale/us/markets/stocks/tickers/SPY", {}, ttl=0) or {}).get("ticker") or {}
+            price = ((js.get("lastTrade") or {}).get("p") or (js.get("min") or {}).get("c")
+                     or (js.get("day") or {}).get("c") or None)
+            prev = (js.get("prevDay") or {}).get("c")
+            if prev and (not closes or abs(closes[-1] / prev - 1) > 0.0005):
+                closes = closes + [float(prev)]          # a base ainda não tem o fecho de ontem
+        except Exception as exc:  # noqa: BLE001
+            log.info("market_snapshot_unavailable", error=str(exc)[:150])
+        if not price:
+            try:
+                from radar.trading.rsi_long import fetch_hourly
+                h = fetch_hourly(m, "SPY", today - _td(days=3), today)
+                price = float(h["close"][-1]) if h is not None and not h.is_empty() else None
+            except Exception:  # noqa: BLE001
+                price = None
+        reg = mr.evaluate(closes, price, cfg)
+        log.info("market_regime", trend=reg.trend, day=reg.day, price=price)
+        return reg
 
     # ------------------------------------------------------------------ seguimento de tendência (4h, risco 1%, DEMO)
     def tf_cfg(self) -> dict:
@@ -366,8 +405,9 @@ class Radar:
         from radar.trading.rsi_long import next_session
         try:
             cs = self.store.query("SELECT ticker, name FROM tickers WHERE type IN ('CS', 'ADRC')")
+            tf.REQUIRE_STOCK_TREND = bool(self.tf_cfg().get("require_stock_trend", True))
             d = self.store.query("SELECT ticker, date, open, high, low, close, volume FROM prices_daily WHERE date >= ? "
-                                 "AND ticker IN (SELECT unnest(?))", [_date.today() - _td(days=60), sorted(cs["ticker"])])
+                                 "AND ticker IN (SELECT unnest(?))", [_date.today() - _td(days=110), sorted(cs["ticker"])])
             try:
                 trends = self.store.query("SELECT ticker, trend FROM trend_state")
             except Exception:  # noqa: BLE001
@@ -417,7 +457,7 @@ class Radar:
                             if (x.get("todaysChangePerc") or 0) >= tf.GAINER_MIN
                             and ((x.get("day") or {}).get("c") or (x.get("lastTrade") or {}).get("p") or 0) >= tf.MIN_PRICE]
                 tf.check(self.store, c, lambda t: fetch_hourly(m, t, today - _td(days=20), today), gainers_fn=gainers,
-                         notify=self.send_system)
+                         notify=self.send_system, market=self.market_regime(m))
             elif step == "check_247":
                 from radar.trading.rsi_long import bars_247
                 from radar.trading.conviction import _closes
@@ -440,8 +480,11 @@ class Radar:
             return []
         from radar.trading import conviction as cv
         try:
-            moved = cv.breakeven_all(self.store, self._rsi_client(), trigger=float(self.positions_cfg().get("breakeven_at", 0.05)),
-                                     notify=self.send_system)
+            cfg = self.positions_cfg()
+            trail = {"enabled": bool(cfg.get("profit_trail", True)), "lock": cfg.get("trail_lock", 0.5),
+                     "trail_min": cfg.get("trail_min", 0.015), "trail_max": cfg.get("trail_max", 0.03)}
+            moved = cv.breakeven_all(self.store, self._rsi_client(), trigger=float(cfg.get("breakeven_at", 0.05)),
+                                     notify=self.send_system, trail=trail)
         except Exception as exc:  # noqa: BLE001
             self.store.record_health("positions:breakeven", ok=False, error=str(exc))
             log.error("positions_breakeven_failed", error=str(exc)[:300])
@@ -550,7 +593,7 @@ class Radar:
                 from radar.trading.intraday_bars import bars5
                 m = MassiveSource(self.s.secrets.massive_api_key)
                 co.check(self.store, c, lambda t, d: bars5(m, t, d), notify=self.send_system,
-                         skip_pinned=bool(self.consol_cfg().get("skip_pinned")))
+                         skip_pinned=bool(self.consol_cfg().get("skip_pinned")), market=self.market_regime(m))
             else:
                 co.reconcile(self.store, c, notify=self.send_system)
             self.store.record_health(f"consol:{step}", ok=True)

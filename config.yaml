@@ -289,6 +289,10 @@ positions_review:                    # revisão diária das posições abertas c
   enabled: true                      # radar/trading/conviction.py — separador "📌 Posições abertas" no dashboard
   close_below: 30                    # convicção abaixo disto → aperta o stop (decisão 2026-12-02: em vez de fechar)
   breakeven_at: 0.05                 # REGRA PERMANENTE (2026-12-02): posição que TOQUE +5% a favor (máximos de 1h desde a entrada) → stop para a entrada; verificado de 5 em 5 min
+  profit_trail: true                 # TRAILING DE LUCRO depois do break-even (pedido do utilizador 2026-12-02): o stop móvel sobe de 5 em 5 min com o máximo
+  trail_lock: 0.5                    # tranca pelo menos 50% do maior ganho visto desde a entrada
+  trail_min: 0.015                   # ...ou segue o máximo a 1 × a variação diária média (14 dias), limitada a [1,5%, 3%] — vale o mais apertado
+  trail_max: 0.03
   tighten: true                      # aperta o stop móvel para tight_min–tight_max do preço atual (2.ª oportunidade)
   tight_min: 0.02                    # distância = 1,5 × variação diária média (14 dias), limitada a [2%, 5%]
   tight_max: 0.05
@@ -300,8 +304,16 @@ consol_orb:                          # consolidação contraída → direção p
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py
   skip_pinned: false                 # decisão final 2026-11-29: INCLUIR as presas (com aviso); true = não armar ações "presas" (faixa 60 sessões < 6%: típico de OPA pendente)
 
+market_regime:                       # FILTRO DE MERCADO (SPY) nas entradas em ações — pedido do utilizador 2026-12-02
+  enabled: true                      # radar/trading/market_regime.py; base: breadth_spy_3anos_2026-12-02.xlsx (S&P 500, 752 sessões)
+  require_trend: true                # LONG só com o SPY em tendência diária de ALTA (fecho > MM20 a subir e > MM50); SHORT só em BAIXA
+  long_min_day: 0.005                # e SPY no dia ≥ +0,5% (a maioria das ações sobe em 3 de 4 dias; só 'positivo' falha em 23%)
+  short_max_day: -0.007              # short só com SPY ≤ −0,7% no dia (a maioria desce em 3 de 4 dias)
+                                     # aplica-se a: Tendência (ações), Consolidação + ORB (long e short), RSI semanal (ações)
+
 trend_follow:                        # seguimento de tendência — LONG em impulso a favor da tendência (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-12-01 (BE, ANT): radar/trading/trend_follow.py
+  require_stock_trend: true          # 2026-12-02: só ações com tendência DIÁRIA de alta (fecho > MM20 a subir e > MM50)
   # candidatas: preço ≥ $5, volume ≥ $20M/dia, capitalização ≥ $2 mil M, ≥ 5 sessões (IPOs incluídos), fecho ≥ +10% acima do mínimo de 10
   # sessões e acima da MM5, tendência diária não em BAIXA; top 40 + maiores subidas do dia (≥ +8%).
   # entrada: barra de 4h completa acima da MM11 a subir (e da MM20). Risco 1% por posição, 2x (ou 1x), stop móvel 10%.

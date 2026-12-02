@@ -32,11 +32,15 @@ def test_candidates_momentum_ipo_and_trend():
     df = pl.DataFrame(_daily("BE", be, last_vol=2e6) + _daily("ANT", ipo, vol=3e6) + _daily("FLAT", flat, vol=1e6)
                       + _daily("DN", dn) + _daily("NEW", [10, 12, 14]))
     trends = pl.DataFrame({"ticker": ["BE", "DN"], "trend": ["LATERAL", "BAIXA"]})
+    tf.REQUIRE_STOCK_TREND = True                               # 2026-12-02: arranque dentro de queda diária → fora
+    assert set(tf.candidates(df, trends)["ticker"]) == {"ANT"}  # a BE ainda abaixo da MM20 diária a descer
+    tf.REQUIRE_STOCK_TREND = False
     c = tf.candidates(df, trends)
     assert set(c["ticker"]) == {"BE", "ANT"}                    # sem impulso / em BAIXA / < 5 sessões → fora
     small = tf.candidates(df, trends, caps={"BE": 3e10, "ANT": 5e8})
     assert set(small["ticker"]) == {"BE"}                       # capitalização < $2 mil M → fora (micro caps)
     assert c["ticker"][0] == "BE"                               # mais forte (subida × volume relativo)
+    tf.REQUIRE_STOCK_TREND = True
 
 
 def _hourly(closes, end=datetime(2026, 12, 1, 12)):

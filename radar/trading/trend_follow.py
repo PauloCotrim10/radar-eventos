@@ -40,6 +40,7 @@ RISK_PCT, TRAIL_PCT = 0.01, 0.10
 MIN_PRICE, MIN_ADV, MIN_SESSIONS, MIN_RUN, TOP_N, GAINER_MIN = 5.0, 20e6, 5, 0.10, 40, 8.0
 MIN_CAP = 2e9                 # capitalização ≥ $2 mil milhões: empresas reais (BE, ANT), não micro caps em "pump"
 MA_FAST, MA_SLOW = 11, 20
+REQUIRE_STOCK_TREND = True    # 2026-12-02: só ações com tendência DIÁRIA de alta (config trend_follow.require_stock_trend)
 CHECK_TIMES = [time(9, 35), time(10, 35), time(12, 5), time(13, 35), time(15, 5)]
 LABEL = "eToro DEMO / VIRTUAL"
 
@@ -73,11 +74,14 @@ def candidates(daily: pl.DataFrame, trends: pl.DataFrame | None = None, caps: di
         ma5=by(pl.col("close").rolling_mean(5)),
         low10=by(pl.col("low").rolling_min(10, min_samples=5)),
         adv20=by((pl.col("close") * pl.col("volume")).rolling_mean(20, min_samples=5)),
-        vol20=by(pl.col("volume").shift(1).rolling_mean(20, min_samples=5)))
+        vol20=by(pl.col("volume").shift(1).rolling_mean(20, min_samples=5)),
+        **_daily_trend_cols(by))
     last = f.sort("date").group_by("ticker").last()
     c = last.with_columns(run10=pl.col("close") / pl.col("low10") - 1, rvol=pl.col("volume") / pl.col("vol20")).filter(
         (pl.col("n") >= MIN_SESSIONS) & (pl.col("close") >= MIN_PRICE) & (pl.col("adv20") >= MIN_ADV)
         & (pl.col("run10") >= MIN_RUN) & (pl.col("close") > pl.col("ma5")))
+    if REQUIRE_STOCK_TREND:
+        c = c.filter(_daily_ok())                                        # tendência DIÁRIA da própria ação
     if caps is not None:
         c = c.filter(pl.col("ticker").replace_strict(caps, default=0.0, return_dtype=pl.Float64) >= MIN_CAP)
     if trends is not None and not trends.is_empty():
@@ -90,6 +94,19 @@ def candidates(daily: pl.DataFrame, trends: pl.DataFrame | None = None, caps: di
         "ticker", "date", "close", "run10", "rvol", "adv20", pl.col("n").alias("sessions"), "trend", "score")
 
 
+def _daily_trend_cols(by) -> dict:
+    return {"ma20d": by(pl.col("close").rolling_mean(20)),
+            "ma20d_p": by(pl.col("close").rolling_mean(20).shift(5)),
+            "ma50d": by(pl.col("close").rolling_mean(50))}
+
+
+def _daily_ok() -> pl.Expr:
+    """"Trend is your friend" na escala DIÁRIA da própria ação (2026-12-02): fecho > MM20, MM20 a subir (vs 5 sessões)
+    e fecho > MM50. Sem histórico para a MM20 (IPOs recentes, como a ANT) não bloqueia; sem MM50 só exige a MM20."""
+    m20 = (pl.col("close") > pl.col("ma20d")) & (pl.col("ma20d") > pl.col("ma20d_p").fill_null(pl.col("ma20d") - 1))
+    return pl.col("ma20d").is_null() | (m20 & (pl.col("ma50d").is_null() | (pl.col("close") > pl.col("ma50d"))))
+
+
 def debug_rank(daily: pl.DataFrame, armed: set[str], trends: pl.DataFrame | None = None, caps: dict | None = None,
                top: int = 80) -> pl.DataFrame:
     """As `top` ações com maior subida desde o mínimo de 10 sessões, com o motivo de estarem ou não em vigilância."""
@@ -98,7 +115,7 @@ def debug_rank(daily: pl.DataFrame, armed: set[str], trends: pl.DataFrame | None
         n=by(pl.int_range(pl.len())) + 1, ma5=by(pl.col("close").rolling_mean(5)),
         low10=by(pl.col("low").rolling_min(10, min_samples=5)),
         adv20=by((pl.col("close") * pl.col("volume")).rolling_mean(20, min_samples=5)),
-        vol20=by(pl.col("volume").shift(1).rolling_mean(20, min_samples=5)))
+        vol20=by(pl.col("volume").shift(1).rolling_mean(20, min_samples=5)), **_daily_trend_cols(by))
     c = f.sort("date").group_by("ticker").last().with_columns(
         run10=pl.col("close") / pl.col("low10") - 1, rvol=pl.col("volume") / pl.col("vol20"))
     c = c.filter((pl.col("close") >= MIN_PRICE) & (pl.col("adv20") >= 5e6) & pl.col("run10").is_not_null())
@@ -116,6 +133,7 @@ def debug_rank(daily: pl.DataFrame, armed: set[str], trends: pl.DataFrame | None
         (pl.col("cap").fill_null(0) >= MIN_CAP, "capitalização < $2 mil M (ou desconhecida)"),
         (pl.col("run10") >= MIN_RUN, "subida < 10% desde o mínimo de 10 sessões"),
         (pl.col("close") > pl.col("ma5"), "fecho abaixo da MM5"),
+        (_daily_ok() | pl.lit(not REQUIRE_STOCK_TREND), "ação sem tendência diária de alta (MM20 a subir, > MM20 e MM50)"),
         (pl.col("trend").fill_null("LATERAL") != "BAIXA", "tendência diária em BAIXA"),
         (pl.col("armed"), f"fora do top {TOP_N} ou fora da eToro"),
     ], "em vigilância")
@@ -147,11 +165,19 @@ def trigger_4h(hourly: pl.DataFrame, now: datetime) -> tuple[bool, float | None,
     return bool(ok), float(last["close"]), float(last["ma11"])
 
 
-def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None, notify=None) -> list[dict]:
+def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None, notify=None,
+          market=None) -> list[dict]:
+    """market: Regime do SPY (radar.trading.market_regime) — sem mercado em ALTA e dia positivo, não abre longs."""
     now = now or datetime.now(timezone.utc)
     ensure(store)
     if not nyse_open(now):
         return []
+    if market is not None:
+        mok, mwhy = market.allows("long")
+        if not mok:
+            diag.log_check(store, "tendencia", "SPY", "mercado bloqueia", mwhy)
+            log.info("tf_market_blocked", why=mwhy)
+            return []
     session = now.astimezone(NY).date()
     last_s = store.one("SELECT max(session) FROM tf_armed")[0]
     armed = store.query("SELECT ticker, trend FROM tf_armed WHERE session = ?", [last_s]) if last_s else \
@@ -213,7 +239,8 @@ def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None
             if notify:
                 notify(f"⚠️ <b>{LABEL}</b> — LONG {t} (tendência) recusado pela eToro: {str(exc)[:150]}")
             continue
-        diag.log_check(store, "tendencia", t, "ENTROU", f"long a ~${px:.2f}, {lev}x, stop móvel 10% ({names[t]})")
+        diag.log_check(store, "tendencia", t, "ENTROU", f"long a ~${px:.2f}, {lev}x, stop móvel 10% ({names[t]})"
+                       + (f"; {market.describe()}" if market is not None else ""))
         oid = res.get("orderId")
         store.upsert_df("tf_trades", pl.DataFrame([{
             "trade_id": tid, "ticker": t, "session": session, "origin": names[t], "status": "submitted",

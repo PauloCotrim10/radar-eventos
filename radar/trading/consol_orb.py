@@ -159,7 +159,8 @@ def allowed(client, symbols: list[str]) -> dict[str, set[str]]:
     return out
 
 
-def check(store, client, bars5_fn, now: datetime | None = None, notify=None, skip_pinned: bool = False) -> list[dict]:
+def check(store, client, bars5_fn, now: datetime | None = None, notify=None, skip_pinned: bool = False,
+          market=None) -> list[dict]:
     """Uma verificação: para cada ticker armado para hoje e sem posição, procura o 1.º rompimento da faixa de abertura."""
     now = now or datetime.now(timezone.utc)
     ensure(store)
@@ -223,6 +224,11 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
         if not trend_allows(a.get("trend"), d):      # "trend is your friend": rompimento contra a tendência não entra
             diag.log_check(store, "consolidacao", t, "bloqueada", f"rompeu para {d} contra a tendência {a.get('trend')}")
             continue
+        if market is not None:                       # e a favor do MERCADO (SPY) — 2026-12-02
+            mok, mwhy = market.allows(d)
+            if not mok:
+                diag.log_check(store, "consolidacao", t, "bloqueada", f"rompeu para {d}, mas o mercado não acompanha: {mwhy}")
+                continue
         lev, settle = ok[t][d]
         amount = margin_from_cash(cash, RISK_PCT, lev, TRAIL_PCT)          # % sobre a caixa disponível
         if not amount:

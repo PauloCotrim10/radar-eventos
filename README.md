@@ -429,6 +429,15 @@ Objetivo: muitas posições pequenas que apanhem movimentos muito grandes (seman
 
 ### Regras comuns da eToro DEMO, tendência e stops móveis (29/11/2026, decisões do utilizador)
 
+- **Filtro de mercado (SPY), 02/12/2026** — `radar/trading/market_regime.py`, `config.yaml → market_regime`: entradas em
+  ações (Tendência, Consolidação + ORB, RSI semanal) só na direção do mercado. LONG exige o SPY em tendência diária de
+  ALTA (fecho > MM20 a subir e > MM50) **e** o SPY ≥ +0,5% no dia; SHORT o espelho (BAIXA e ≤ −0,7%). Base:
+  `breadth_spy_3anos_2026-12-02.xlsx` (S&P 500, 752 sessões): SPY só positivo falha em 23% dos dias (rali estreito);
+  a partir de +0,5% a maioria das ações sobe em 3 de cada 4 dias. Não validado em backtest como regra de entrada.
+- **Tendência diária da ação, 02/12/2026** (`trend_follow.require_stock_trend`): as candidatas da Tendência têm de
+  estar acima da MM20 diária a subir e da MM50 (IPOs sem histórico não são bloqueados).
+- **Trailing de lucro, 02/12/2026** (`positions_review.profit_trail`): depois do break-even o stop sobe de 5 em 5 min
+  para o mais apertado de: trancar 50% do maior ganho, ou 1× a variação diária média (1,5–3%) abaixo do máximo.
 - **"Move on"**: tickers que não existem na eToro (a pesquisa de instrumentos não os encontra — ex.: BOW, IQMX, OXLC) não
   são armados nem tentados; passa-se ao seguinte (`radar/trading/etoro_util.py`).
 - **Alavancagem**: 2x quando a eToro permite nesse sentido; senão 1x (CFD ou, no long, ação real). O risco por posição
