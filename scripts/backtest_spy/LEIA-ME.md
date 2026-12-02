@@ -8,3 +8,4 @@ Simulação diária, antes/depois do filtro de mercado, conta de $100 000 (dez/2
 3. `python -I bt_others.py <dados>` — Short de gaps e RSI semanal.
 
 Resultados e conclusões: relatório "Radar — Filtro do SPY: backtest antes/depois e conclusões por estratégia".
+4. `python -I bt_be.py <dados> bt_tf.py` — break-even 3/4/5/6% com e sem trailing: ganhos, perdas e ganhos perdidos por fechar cedo.

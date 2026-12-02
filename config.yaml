@@ -288,7 +288,7 @@ rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eT
 positions_review:                    # revisão diária das posições abertas com convicção 0–100 (decisão 2026-12-02)
   enabled: true                      # radar/trading/conviction.py — separador "📌 Posições abertas" no dashboard
   close_below: 30                    # convicção abaixo disto → aperta o stop (decisão 2026-12-02: em vez de fechar)
-  breakeven_at: 0.05                 # REGRA PERMANENTE (2026-12-02): posição que TOQUE +5% a favor (máximos de 1h desde a entrada) → stop para a entrada; verificado de 5 em 5 min
+  breakeven_at: 0.04                 # REGRA PERMANENTE (2026-12-02, baixada de 5% para 4% a pedido do utilizador): posição que TOQUE +4% a favor (máximos de 1h desde a entrada) → stop para a entrada; verificado de 5 em 5 min
   profit_trail: true                 # TRAILING DE LUCRO depois do break-even (pedido do utilizador 2026-12-02): o stop móvel sobe de 5 em 5 min com o máximo
   trail_lock: 0.5                    # tranca pelo menos 50% do maior ganho visto desde a entrada
   trail_min: 0.015                   # ...ou segue o máximo a 1 × a variação diária média (14 dias), limitada a [1,5%, 3%] — vale o mais apertado

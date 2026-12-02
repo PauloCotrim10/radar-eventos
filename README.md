@@ -435,6 +435,10 @@ Objetivo: muitas posições pequenas que apanhem movimentos muito grandes (seman
   Aplica-se à Tendência (ações e 24/7) e à Consolidação + ORB; **isentos** o Short de gaps e o RSI semanal (no backtest
   de 5 anos o filtro cortava-lhes 89% e 70% do lucro; na Tendência reduzia a perda de −$237k para −$50k).
   Scripts: `scripts/backtest_spy/`.
+- **Break-even a +4% (era +5%), 02/12/2026** — `positions_review.breakeven_at: 0.04`, a pedido do utilizador, para
+  proteger capital mais cedo; o trailing de lucro continua ativo depois. Backtest (`scripts/backtest_spy/bt_be.py`): no modelo
+  atual +$10k em 5 anos face aos 5% (−$40k vs −$50k), mas −$14k na amostra sem filtro — diferença dentro do ruído; o stop
+  móvel simples de 10% continua a ser a melhor saída (−$14k).
 - **Risco e concentração, 02/12/2026** — Tendência com risco 0,5% por trade (era 1%) e sem usar os últimos 30% do
   capital (`trend_follow.risk_pct`, `cash_reserve`: reserva para o RSI semanal e o Short de gaps). Máximo de 3 posições
   abertas por grupo correlacionado, em todas as estratégias (`exposure.max_per_group`; cripto, metais, energia, índices;

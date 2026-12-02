@@ -505,7 +505,7 @@ class Radar:
             cfg = self.positions_cfg()
             trail = {"enabled": bool(cfg.get("profit_trail", True)), "lock": cfg.get("trail_lock", 0.5),
                      "trail_min": cfg.get("trail_min", 0.015), "trail_max": cfg.get("trail_max", 0.03)}
-            moved = cv.breakeven_all(self.store, self._rsi_client(), trigger=float(cfg.get("breakeven_at", 0.05)),
+            moved = cv.breakeven_all(self.store, self._rsi_client(), trigger=float(cfg.get("breakeven_at", 0.04)),
                                      notify=self.send_system, trail=trail)
         except Exception as exc:  # noqa: BLE001
             self.store.record_health("positions:breakeven", ok=False, error=str(exc))

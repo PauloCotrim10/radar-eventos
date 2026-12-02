@@ -158,7 +158,7 @@ def tightened_stop(direction: str, price: float, stop: float | None, dist: float
     return round(new, 6)
 
 
-BE_TRIGGER = 0.05   # regra permanente do utilizador (2026-12-02): +5% no preço a favor → stop para break-even
+BE_TRIGGER = 0.04   # regra permanente do utilizador (2026-12-02): +4% no preço a favor → stop para break-even (era 5%)
 
 
 _BEST: dict[str, float] = {}   # position_id → melhor preço a favor já visto desde a entrada (máximo long / mínimo short)

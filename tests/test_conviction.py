@@ -122,9 +122,9 @@ def test_breakeven_all_at_plus_5pct():
     st = _store()
     c = FakeClient(UP, NOW - timedelta(days=2))
     p = c.pos[0]
-    p.update({"openRate": 100.0, "stopLossRate": 90.0, "unrealizedPnL": {"closeRate": 104.9}})
-    assert cv.breakeven_all(st, c, now=NOW) == []                     # +4,9%: ainda não
-    p["unrealizedPnL"]["closeRate"] = 105.2
+    p.update({"openRate": 100.0, "stopLossRate": 90.0, "unrealizedPnL": {"closeRate": 103.9}})
+    assert cv.breakeven_all(st, c, now=NOW) == []                     # +3,9%: ainda não (regra: +4%)
+    p["unrealizedPnL"]["closeRate"] = 104.2
     msgs = []
     assert cv.breakeven_all(st, c, now=NOW, notify=msgs.append) == ["XYZ"]
     assert c.stops == [(11, 100.0, True)] and "break-even" in msgs[0]
@@ -149,9 +149,10 @@ def test_breakeven_when_peak_touched_between_checks():
     c.pos[0]["unrealizedPnL"]["closeRate"] = 86.0
     c.pos[0]["stopLossRate"] = 79.0
     cv._BEST.clear()
-    c.candles = lambda iid, interval, count: [{"fromDate": f"{opened}:00:00Z", "high": 86.9, "low": 83.0}]
+    c.pos[0]["unrealizedPnL"]["closeRate"] = 85.5
+    c.candles = lambda iid, interval, count: [{"fromDate": f"{opened}:00:00Z", "high": 86.3, "low": 83.0}]
     n = len(c.stops)
-    assert cv.breakeven_all(st, c, now=NOW) == [] and len(c.stops) == n          # +4,5% no máximo: não mexe
+    assert cv.breakeven_all(st, c, now=NOW) == [] and len(c.stops) == n          # +3,8% no máximo: não mexe
 
 
 def test_profit_trail_stop_locks_half_of_best_gain():
