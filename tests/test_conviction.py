@@ -128,7 +128,7 @@ def test_breakeven_all_at_plus_5pct():
     msgs = []
     assert cv.breakeven_all(st, c, now=NOW, notify=msgs.append) == ["XYZ"]
     assert c.stops == [(11, 100.0, True)] and "break-even" in msgs[0]
-    assert cv.breakeven_all(st, c, now=NOW) == []                     # já em break-even: não repete
+    assert cv.breakeven_all(st, c, now=NOW, trail={"enabled": False}) == []   # já em break-even: não repete
     p.update({"isBuy": False, "openRate": 100.0, "stopLossRate": 110.0, "unrealizedPnL": {"closeRate": 94.0}})
     assert cv.breakeven_all(st, c, now=NOW) == ["XYZ"] and c.stops[-1] == (11, 100.0, True)   # short
 
@@ -152,3 +152,33 @@ def test_breakeven_when_peak_touched_between_checks():
     c.candles = lambda iid, interval, count: [{"fromDate": f"{opened}:00:00Z", "high": 86.9, "low": 83.0}]
     n = len(c.stops)
     assert cv.breakeven_all(st, c, now=NOW) == [] and len(c.stops) == n          # +4,5% no máximo: não mexe
+
+
+def test_profit_trail_stop_locks_half_of_best_gain():
+    """Petróleo: entrada 83,12, máximo 87,36, preço 86,23 → tranca ≥ 50% do ganho (85,24), não fica na entrada."""
+    new = cv.profit_trail_stop(1, 83.12, 87.36, 86.23, None)
+    assert 85.2 <= new < 86.23 * 0.996
+    assert cv.profit_trail_stop(1, 100, 104, 103, None) >= 102             # tranca metade do ganho, acima da entrada
+    assert cv.profit_trail_stop(1, 100, 120, 105, None) <= 105 * 0.995     # nunca acima do preço (eToro recusa)
+    sh = cv.profit_trail_stop(-1, 100, 90, 92, None)                      # short: espelho
+    assert 92 * 1.005 <= sh <= 95
+
+
+def test_breakeven_all_trails_profit_after_breakeven():
+    cv._BEST.clear(); cv._TRAIL_NOTIFIED.clear()
+    st = _store()
+    c = FakeClient(UP, NOW - timedelta(days=1))
+    opened = (NOW - timedelta(days=1)).strftime("%Y-%m-%dT%H")
+    c.pos[0].update({"openRate": 83.12, "stopLossRate": 84.0, "unrealizedPnL": {"closeRate": 86.23},
+                     "openDateTime": opened + ":05:00Z"})
+    c.candles = lambda iid, interval, count: [
+        {"fromDate": NOW.strftime("%Y-%m-%dT%H") + ":00:00Z", "high": 87.36, "low": 86.0, "close": 86.6}]
+    msgs = []
+    assert cv.breakeven_all(st, c, now=NOW, notify=msgs.append) == ["XYZ"]
+    pid, rate, trailing = c.stops[-1]
+    assert trailing and rate >= 85.2 and "trailing de lucro" in msgs[0]
+    n = len(c.stops)
+    assert cv.breakeven_all(st, c, now=NOW, notify=msgs.append) == [] and len(c.stops) == n   # sem melhoria: não mexe
+    c.pos[0]["unrealizedPnL"]["closeRate"] = 90.0                           # novo máximo → stop sobe
+    assert cv.breakeven_all(st, c, now=NOW, notify=msgs.append) == ["XYZ"] and c.stops[-1][1] > rate
+    assert len(msgs) == 1                                                   # só avisa uma vez no Telegram

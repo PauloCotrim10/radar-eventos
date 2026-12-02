@@ -187,11 +187,71 @@ def best_since_open(client, pid: str, iid: int, s: int, opened: str | None, pric
     return _BEST[pid]
 
 
-def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | None = None, notify=None) -> list[str]:
+_TRAIL_NOTIFIED: set[str] = set()   # posições cujo trailing de lucro já foi anunciado no Telegram
+
+
+def profit_trail_stop(s: int, entry: float, best: float, price: float, daily: list[float] | None, *,
+                      lock: float = 0.5, lo: float = 0.015, hi: float = 0.03, gap: float = 0.005) -> float:
+    """Stop da fase de lucro (depois do break-even): o MAIS APERTADO de
+      · trancar `lock` (50%) do maior ganho visto desde a entrada: entrada + 50% × (melhor − entrada);
+      · seguir o melhor preço à distância de 1 × a variação diária média (14 dias), limitada a [lo, hi].
+    Nunca abaixo da entrada (long) e sempre pelo menos `gap` do preço atual (a eToro recusa stops do lado errado)."""
+    if daily and len(daily) >= 15:
+        moves = [abs(daily[i] / daily[i - 1] - 1) for i in range(len(daily) - 14, len(daily))]
+        d = min(hi, max(lo, sum(moves) / len(moves)))
+    else:
+        d = (lo + hi) / 2
+    locked = entry + lock * (best - entry)
+    trailed = best * (1 - s * d)
+    new = max(locked, trailed, entry) if s > 0 else min(locked, trailed, entry)
+    limit = price * (1 - s * gap)
+    new = min(new, limit) if s > 0 else max(new, limit)
+    return round(new, 6)
+
+
+def _profit_trail(store, client, p: dict, ticker: str, o: dict, s: int, entry: float, price: float, stop: float,
+                  best: float, now: datetime, notify, cfg: dict) -> bool:
+    """Sobe (long) / desce (short) o stop móvel para trancar lucro. Só aproxima o stop, nunca o afasta."""
+    pid, iid = str(p.get("positionID")), int(p.get("instrumentID"))
+    if s * (best - entry) <= 0:
+        return False
+    daily = _closes(client, iid, "OneDay", 30)
+    new = profit_trail_stop(s, entry, best, price, daily, lock=float(cfg.get("lock", 0.5)),
+                            lo=float(cfg.get("trail_min", 0.015)), hi=float(cfg.get("trail_max", 0.03)))
+    if s * (new - stop) <= stop * 0.001:                       # melhoria < 0,1%: não mexe
+        return False
+    try:
+        client.update_stop(int(pid), new, request_id=f"trail|{pid}|{new:.4f}", trailing=True)
+    except Exception as exc:  # noqa: BLE001 — tenta outra vez na verificação seguinte
+        diag.log_check(store, "posicoes", ticker, "trailing de lucro falhou", str(exc)[:200])
+        return False
+    if o.get("table") in ("rsi_trades", "tf_trades", "consol_trades"):
+        try:
+            store.execute(f"UPDATE {o['table']} SET stop_price = ?, updated_at = ? WHERE position_id = ?",
+                          [new, now, pid])
+        except Exception:  # noqa: BLE001
+            pass
+    locked = s * (new / entry - 1)
+    diag.log_check(store, "posicoes", ticker, "TRAILING DE LUCRO",
+                   f"máximo {s * (best / entry - 1):+.1%}, agora {s * (price / entry - 1):+.1%}: "
+                   f"stop {stop} → {new:g} (tranca {locked:+.1%})")
+    if notify and pid not in _TRAIL_NOTIFIED:
+        _TRAIL_NOTIFIED.add(pid)
+        notify(f"📈 <b>{LABEL}</b> — {ticker} {'LONG' if s > 0 else 'SHORT'}: trailing de lucro ativo. "
+               f"Máximo {s * (best / entry - 1):+.1%}, stop móvel {stop:g} → {new:g} (tranca {locked:+.1%} no preço). "
+               "Daqui em diante o stop sobe sozinho com o preço.")
+    return True
+
+
+def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | None = None, notify=None,
+                  trail: dict | None = None) -> list[str]:
     """REGRA PERMANENTE: TODAS as posições abertas (qualquer estratégia) que TOCARAM +5% a favor desde a entrada
     (máximo/mínimo das velas de 1h, não só o preço do momento — um pico entre verificações também conta) e com o
-    stop ainda do lado da perda → stop (móvel) para o preço de entrada. Nunca afasta um stop já acima da entrada."""
+    stop ainda do lado da perda → stop (móvel) para o preço de entrada. Nunca afasta um stop já acima da entrada.
+    Depois do break-even (pedido do utilizador 2026-12-02): TRAILING DE LUCRO — o stop acompanha o máximo para
+    não devolver o ganho (ver profit_trail_stop). trail={"enabled": False} desliga."""
     now = now or datetime.now(timezone.utc)
+    trail = {"enabled": True} if trail is None else trail
     ensure(store)
     origin = origin_map(store)
     out = []
@@ -207,7 +267,13 @@ def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | No
         stop = float(p.get("stopLossRate") or 0) or None
         if entry <= 0 or price <= 0:
             continue
-        if stop and s * (stop - entry) >= 0:                   # já em break-even ou melhor
+        if stop and s * (stop - entry) >= 0:                   # já em break-even ou melhor → fase de lucro
+            if trail.get("enabled", True):
+                best = best_since_open(client, pid, iid, s, p.get("openDateTime"), price, now)
+                o = origin.get(pid) or {}
+                if _profit_trail(store, client, p, o.get("ticker") or f"#{iid}", o, s, entry, price, stop, best,
+                                 now, notify, trail):
+                    out.append(o.get("ticker") or f"#{iid}")
             continue
         best = best_since_open(client, pid, iid, s, p.get("openDateTime"), price, now)
         if s * (best / entry - 1) < trigger:
