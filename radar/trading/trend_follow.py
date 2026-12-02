@@ -314,11 +314,16 @@ def daily_trend_ok(closes: list[float] | None) -> tuple[bool, str]:
 
 
 def check_247(store, client, symbols: list[str], bars_fn, now: datetime | None = None, notify=None,
-              daily_fn=None) -> list[dict]:
+              daily_fn=None, market=None) -> list[dict]:
     """Ouro, prata, cripto, índices… (decisão do utilizador 2026-12-01): mesma regra de tendência, 24 h por dia.
     daily_fn(t) → fechos diários: só entra se a tendência DIÁRIA também for de alta (daily_trend_ok)."""
     now = now or datetime.now(timezone.utc)
     ensure(store)
+    if market is not None:                                   # regra do SPY também nos 24/7 (2026-12-02)
+        mok, mwhy = market.allows("long")
+        if not mok:
+            diag.log_check(store, "tendencia_247", "SPY", "mercado bloqueia", mwhy)
+            return []
     day = now.astimezone(timezone.utc).date()
     busy = set(store.query("SELECT ticker FROM tf_trades WHERE status IN ('submitted', 'open')")["ticker"])
     ways = tradable(client, [s for s in symbols if s not in busy])

@@ -49,3 +49,24 @@ def test_candidates_require_stock_daily_uptrend():
     tf.REQUIRE_STOCK_TREND = False
     assert set(tf.candidates(d)["ticker"]) == {"UPP", "BNC"}
     tf.REQUIRE_STOCK_TREND = True
+
+
+def test_dead_zone_blocks_and_closed_market_bypasses():
+    """Regra do utilizador 2026-12-02: SPY entre −0,5% e +0,5% → lateral, nenhum trade; mercado fechado → bypass."""
+    for chg in (0.004, 0.0, -0.004):
+        r = mr.evaluate(UP, UP[-1] * (1 + chg), {"require_trend": False})
+        assert not r.allows("long")[0] and not r.allows("short")[0]
+        assert "lateral" in r.allows("long")[1]
+    r = mr.evaluate(UP, UP[-1] * 0.994, {"require_trend": False})        # −0,6% → só shorts
+    assert r.allows("short")[0] and not r.allows("long")[0]
+    r = mr.evaluate(UP, UP[-1] * 1.01)
+    r = mr.evaluate(UP, UP[-1] * 1.001)                                   # lateral, mas mercado fechado
+    r.closed = True
+    assert r.allows("long")[0] and "bypass" in r.allows("long")[1]        # fora de horas: a regra não se aplica
+
+
+def test_247_check_respects_market():
+    from radar.core.store import Store
+    st = Store(":memory:")
+    blocked = mr.evaluate(UP, UP[-1] * 1.001)
+    assert tf.check_247(st, client=None, symbols=["BTC"], bars_fn=None, market=blocked) == []

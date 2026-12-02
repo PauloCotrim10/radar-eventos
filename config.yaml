@@ -306,10 +306,15 @@ consol_orb:                          # consolidação contraída → direção p
 
 market_regime:                       # FILTRO DE MERCADO (SPY) nas entradas em ações — pedido do utilizador 2026-12-02
   enabled: true                      # radar/trading/market_regime.py; base: breadth_spy_3anos_2026-12-02.xlsx (S&P 500, 752 sessões)
-  require_trend: true                # LONG só com o SPY em tendência diária de ALTA (fecho > MM20 a subir e > MM50); SHORT só em BAIXA
-  long_min_day: 0.005                # e SPY no dia ≥ +0,5% (a maioria das ações sobe em 3 de 4 dias; só 'positivo' falha em 23%)
-  short_max_day: -0.007              # short só com SPY ≤ −0,7% no dia (a maioria desce em 3 de 4 dias)
-                                     # aplica-se a: Tendência (ações), Consolidação + ORB (long e short), RSI semanal (ações)
+  require_trend: true                # e LONG só com o SPY em tendência diária de ALTA (fecho > MM20 a subir e > MM50); SHORT só em BAIXA
+  long_min_day: 0.005                # SPY ≥ +0,5% no dia → só LONGS (a maioria das ações sobe em 3 de 4 dias)
+  short_max_day: -0.005              # SPY ≤ −0,5% no dia → só SHORTS; entre −0,5% e +0,5% NENHUM trade (lateral)
+                                     # fora do horário do mercado dos EUA a regra NÃO se aplica (bypass; decisão 2026-12-02)
+  strategies:                        # a quem se aplica (decisão 2026-12-02, depois do backtest antes/depois)
+    trend_follow: true               # Tendência (ações e 24/7): perda −$237k → −$50k em 5 anos
+    consol_orb: true                 # Consolidação + ORB: rompimento, como a Tendência (sem histórico de 5 min)
+    rsi_long: false                  # ISENTO: o filtro cortava o lucro de +$137k para +$42k
+    short_fade: false                # ISENTO: o filtro cortava o lucro de +$244k para +$27k
 
 trend_follow:                        # seguimento de tendência — LONG em impulso a favor da tendência (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-12-01 (BE, ANT): radar/trading/trend_follow.py

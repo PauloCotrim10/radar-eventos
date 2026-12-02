@@ -343,7 +343,7 @@ class Radar:
                 rsi_long.check(self.store, c, lambda t: rsi_long.fetch_hourly(m, t, today - _td(days=45), today),
                                notify=self.send_system, assets_247=self.assets_247(),
                                bars247_fn=lambda t: rsi_long.bars_247(c, t), only=only,
-                               market=self.market_regime(m) if only in (None, "stock") else None)
+                               market=self.market_regime(m, "rsi_long"))
             elif step == "reconcile":
                 rsi_long.reconcile(self.store, c, notify=self.send_system)
                 rsi_long.breakeven(self.store, c, notify=self.send_system)
@@ -353,12 +353,14 @@ class Radar:
             log.error("rsi_long_failed", step=step, error=str(exc)[:300])
 
     # ------------------------------------------------------------------ regime do mercado (SPY) — 2026-12-02
-    def market_regime(self, m=None):
+    def market_regime(self, m=None, strategy: str | None = None):
         """Regime do SPY agora (tendência diária + variação do dia) para filtrar as entradas em ações; None = desligado.
         Fechos diários da base (sessões anteriores a hoje em NY) + preço atual da Massive (snapshot; fallback: 1 h)."""
         cfg = self.s.get("market_regime", {}) or {}
         if not cfg.get("enabled", True):
             return None
+        if strategy and not (cfg.get("strategies") or {}).get(strategy, True):
+            return None                                   # estratégia isenta (config market_regime.strategies)
         from datetime import datetime as _dt, timedelta as _td
         from zoneinfo import ZoneInfo
 
@@ -387,6 +389,9 @@ class Radar:
             except Exception:  # noqa: BLE001
                 price = None
         reg = mr.evaluate(closes, price, cfg)
+        from radar.paper.brokers import nyse_open
+        if not nyse_open(_dt.now(ZoneInfo("UTC"))):
+            reg.closed = True                            # sem sessão nos EUA → bypass da regra (decisão do utilizador)
         log.info("market_regime", trend=reg.trend, day=reg.day, price=price)
         return reg
 
@@ -457,12 +462,13 @@ class Radar:
                             if (x.get("todaysChangePerc") or 0) >= tf.GAINER_MIN
                             and ((x.get("day") or {}).get("c") or (x.get("lastTrade") or {}).get("p") or 0) >= tf.MIN_PRICE]
                 tf.check(self.store, c, lambda t: fetch_hourly(m, t, today - _td(days=20), today), gainers_fn=gainers,
-                         notify=self.send_system, market=self.market_regime(m))
+                         notify=self.send_system, market=self.market_regime(m, "trend_follow"))
             elif step == "check_247":
                 from radar.trading.rsi_long import bars_247
                 from radar.trading.conviction import _closes
                 tf.check_247(self.store, c, sorted(self.assets_247()), lambda t: bars_247(c, t), notify=self.send_system,
-                             daily_fn=lambda t: _closes(c, c.instrument_id(t), "OneDay", 80))
+                             daily_fn=lambda t: _closes(c, c.instrument_id(t), "OneDay", 80),
+                             market=self.market_regime(strategy="trend_follow"))
             else:
                 tf.reconcile(self.store, c, notify=self.send_system)
             self.store.record_health(f"tf:{step}", ok=True)
@@ -593,7 +599,7 @@ class Radar:
                 from radar.trading.intraday_bars import bars5
                 m = MassiveSource(self.s.secrets.massive_api_key)
                 co.check(self.store, c, lambda t, d: bars5(m, t, d), notify=self.send_system,
-                         skip_pinned=bool(self.consol_cfg().get("skip_pinned")), market=self.market_regime(m))
+                         skip_pinned=bool(self.consol_cfg().get("skip_pinned")), market=self.market_regime(m, "consol_orb"))
             else:
                 co.reconcile(self.store, c, notify=self.send_system)
             self.store.record_health(f"consol:{step}", ok=True)
@@ -645,7 +651,8 @@ class Radar:
 
     def paper_enter(self):
         from radar.paper import short_fade as sf
-        done = self._paper("enter", lambda: sf.enter(self.store, self.paper_broker, self.paper_cfg()))
+        done = self._paper("enter", lambda: sf.enter(self.store, self.paper_broker, self.paper_cfg(),
+                                                      market=self.market_regime(strategy="short_fade")))
         if done:
             self.send_system(f"<b>📄 Paper ({self.paper_broker.name} demo) — short de gaps: entradas</b> (simulação)\n"
                              + "\n".join(f"• {r['ticker']}: short ${r['amount']:,.0f} @ ~${r['ref_price']:.2f} "

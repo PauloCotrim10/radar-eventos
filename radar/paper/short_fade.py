@@ -122,13 +122,19 @@ def _ny_today(now: datetime) -> date:
     return now.astimezone(NY).date()
 
 
-def enter(store, broker, params: dict | None = None, now: datetime | None = None) -> list[dict]:
-    """Corre às 9:31 de NY: escolhe os gaps da lista e abre os shorts (com stop) na corretora de simulação."""
+def enter(store, broker, params: dict | None = None, now: datetime | None = None, market=None) -> list[dict]:
+    """Corre às 9:31 de NY: escolhe os gaps da lista e abre os shorts (com stop) na corretora de simulação.
+    market: Regime do SPY — só abre shorts com o SPY ≤ −0,5% (regra do utilizador 2026-12-02)."""
     p = {**DEFAULTS, **(params or {})}
     now = now or datetime.now(timezone.utc)
     if not broker.market_open(now):
         log.info("short_fade_market_closed")
         return []
+    if market is not None:
+        mok, mwhy = market.allows("short")
+        if not mok:
+            log.info("short_fade_market_blocked", why=mwhy)
+            return []
     today = _ny_today(now)
     watch = store.query("SELECT * FROM paper_watchlist WHERE strategy = ?", [STRATEGY])
     if not watch.is_empty():

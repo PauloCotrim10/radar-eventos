@@ -10,9 +10,14 @@ Base empírica: breadth_spy_3anos_2026-12-02.xlsx (S&P 500, 752 sessões, 01/12/
   · SPY ≤ −0,7% → a maioria DESCE em 3 de cada 4 dias; ≤ −1,0% → 9 em cada 10.
   · As ações que a carteira negoceia têm beta 2–3× (mediana do S&P 0,73): amplificam o dia do mercado.
 
-Regra (configurável em config.yaml → market_regime):
-  LONG  só se  tendência diária do SPY = ALTA  (fecho > MM20 a subir e > MM50)  E  SPY no dia ≥ +0,5%.
-  SHORT só se  tendência diária do SPY = BAIXA (fecho < MM20 a descer e < MM50)  E  SPY no dia ≤ −0,7%.
+Regra do utilizador (2026-12-02, configurável em config.yaml → market_regime), para TODAS as estratégias:
+  SPY ≥ +0,5% no dia  → só LONGS   (e, com require_trend, SPY em tendência diária de ALTA: > MM20 a subir e > MM50)
+  SPY ≤ −0,5% no dia  → só SHORTS  (e, com require_trend, SPY em BAIXA)
+  entre −0,5% e +0,5% → NENHUM trade ("o mercado está lateral")
+  mercado dos EUA fechado (noites, fins de semana, feriados) → a regra NÃO se aplica (bypass; decisão 2026-12-02):
+  os ativos 24/7 seguem só os seus próprios filtros.
+Isentas (decisão do utilizador 2026-12-02, depois do backtest antes/depois): Short de gaps e RSI semanal — o filtro
+cortava 89% e 70% do lucro histórico. Aplica-se à Tendência (ações e 24/7) e à Consolidação + ORB.
 O "dia" é a variação do SPY face ao fecho da sessão anterior, no momento da verificação (as verificações ao longo do
 dia apanham o mercado quando ele aquece). Não foi validado em backtest como regra de entrada — a folha mede amplitude
 no próprio dia, não o seguimento nos dias seguintes; fica registado no diagnóstico para avaliação.
@@ -22,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-DEFAULTS = {"enabled": True, "long_min_day": 0.005, "short_max_day": -0.007, "require_trend": True}
+DEFAULTS = {"enabled": True, "long_min_day": 0.005, "short_max_day": -0.005, "require_trend": True}
 
 
 @dataclass
@@ -33,12 +38,18 @@ class Regime:
     ma20: float | None = None
     ma50: float | None = None
     cfg: dict = field(default_factory=lambda: dict(DEFAULTS))
+    closed: bool = False             # mercado dos EUA fechado
 
     def allows(self, direction: str) -> tuple[bool, str]:
         c = {**DEFAULTS, **(self.cfg or {})}
         if not c.get("enabled", True):
             return True, "filtro de mercado desligado"
         txt = self.describe()
+        if self.closed:
+            return True, "mercado dos EUA fechado — regra do SPY não se aplica (bypass)"
+        lo, hi = float(c["short_max_day"]), float(c["long_min_day"])
+        if self.day is not None and lo < self.day < hi:
+            return False, f"{txt} — SPY entre {lo:+.1%} e {hi:+.1%}: mercado lateral, sem trades"
         if self.day is None or self.trend == "?":
             return False, f"{txt} — sem dados do SPY: não entra (na dúvida, fica de fora)"
         if direction == "long":

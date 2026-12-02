@@ -357,7 +357,7 @@ def check(store, client, bars_fn, now: datetime | None = None, notify=None, *, a
         if not (want1 or want2):
             continue
         cls = A247 if _is247(a, assets_247) else STOCK
-        if cls == STOCK and market is not None:        # ações: só com o mercado (SPY) a favor — 2026-12-02
+        if market is not None:                         # todas as entradas: só com o SPY a favor — 2026-12-02
             mok, mwhy = market.allows("long")
             if not mok:
                 diag.log_check(store, "rsi", t, "mercado bloqueia", mwhy)
