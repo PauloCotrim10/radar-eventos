@@ -44,3 +44,14 @@ def tradable(client, symbols: list[str], preferred: int = PREFERRED_LEVERAGE) ->
 def margin_for(equity: float, risk_pct: float, leverage: int, stop_pct: float) -> float:
     """Margem tal que a perda no stop = risk_pct × capital (2x → metade da margem de 1x, mesma exposição)."""
     return round(equity * risk_pct / (leverage * stop_pct), 2)
+
+
+MIN_ORDER = 25.0      # abaixo disto a eToro recusa / não vale a ordem
+
+
+def margin_from_cash(cash: float, risk_pct: float, leverage: int, stop_pct: float) -> float:
+    """Decisão do utilizador (2026-12-02): a % de entrada é sempre sobre a CAIXA DISPONÍVEL, não sobre o capital
+    total — assim há sempre espaço para novas posições (cada vez menores à medida que a caixa é usada).
+    Devolve 0 se a margem ficar abaixo do mínimo de ordem."""
+    amt = margin_for(max(float(cash), 0.0), risk_pct, leverage, stop_pct)
+    return amt if MIN_ORDER <= amt <= cash else 0.0

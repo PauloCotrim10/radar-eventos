@@ -41,7 +41,7 @@ import polars as pl
 
 from radar.core.logging import get_logger
 from radar.paper.brokers import NYSE_HOLIDAYS, us_extended_open
-from radar.trading.etoro_util import margin_for, tradable
+from radar.trading.etoro_util import margin_from_cash, tradable
 
 log = get_logger("trading.rsi_long")
 NY = ZoneInfo("America/New_York")
@@ -279,8 +279,8 @@ def _open_leg(store, client, *, ticker, setup, leg, arm_row, eq, cash, today, tr
     tid = leg_id(setup, leg)
     if store.one("SELECT 1 FROM rsi_trades WHERE trade_id = ?", [tid]):
         return None
-    amount = margin_for(eq, RISK_PCT, lev, STOP_PCT)                # perda no stop = 0,5% do capital
-    if amount > cash - CASH_BUFFER * eq:
+    amount = margin_from_cash(cash, RISK_PCT, lev, STOP_PCT)        # perda no stop = 0,5% da caixa disponível
+    if not amount:
         log.info("rsi_long_no_cash", ticker=ticker, leg=leg, cash=cash)
         return {"skip": "cash"}
     iid = client.instrument_id(ticker)

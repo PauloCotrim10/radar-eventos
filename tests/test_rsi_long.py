@@ -130,12 +130,18 @@ def test_arm_enter_double_unlimited_and_cash():
 
 def test_only_cash_limits_and_closed_market():
     st = Store(":memory:")
-    c = FakeEtoro(credit=8_000.0)            # capital ≈ $8 000 → margem por perna $200; caixa para ~38
+    c = FakeEtoro(credit=8_000.0)            # % sobre a CAIXA disponível: 2,5% da caixa por perna, cada vez menor
     ticks = [f"T{i:02d}" for i in range(50)]
     rl.arm(st, _weekly(ticks), suspects=set())
     b = _bars_cross_4h_only()
     out = rl.check(st, c, lambda t: b, now=NOW)
-    assert 30 < len(out) < 50 and c.credit >= 0.02 * 8_000 - 1e-6   # para quando a caixa acaba (mantém 2%)
+    amts = [r["amount"] for r in out]
+    assert len(out) == 50 and amts[0] == 200.0 and all(a > b2 for a, b2 in zip(amts, amts[1:]))
+    assert c.credit > 0                       # nunca esgota: há sempre espaço para a próxima entrada
+    poor = FakeEtoro(credit=500.0)            # 2,5% de $500 = $12,5 < mínimo de ordem → não entra
+    st2 = Store(":memory:")
+    rl.arm(st2, _weekly(["T00"]), suspects=set())
+    assert rl.check(st2, poor, lambda t: b, now=NOW) == []
     sunday = datetime(2026, 12, 6, 17, 0, tzinfo=timezone.utc)
     assert rl.check(Store(":memory:"), FakeEtoro(), lambda t: b, now=sunday) == []
 

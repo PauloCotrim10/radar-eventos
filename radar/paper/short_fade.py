@@ -149,14 +149,15 @@ def enter(store, broker, params: dict | None = None, now: datetime | None = None
     if picks.is_empty():
         return []
     ok = broker.shortable(picks["ticker"].to_list())
-    equity = broker.equity()
+    # % de entrada sobre a CAIXA disponível (decisão do utilizador 2026-12-02), não sobre o capital total
+    avail = broker.cash() if hasattr(broker, "cash") else broker.equity()
     done = []
     for r in picks.iter_rows(named=True):
         t = r["ticker"]
         if t not in ok:
             log.info("short_fade_skip_not_shortable", ticker=t)
             continue
-        amount = equity * p["position_pct"]
+        amount = avail * p["position_pct"]
         if amount < r["ref_price"]:
             continue
         tid = f"sf-{today.isoformat()}-{t}"

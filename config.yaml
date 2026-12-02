@@ -285,6 +285,13 @@ rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eT
                SPX500, NSDQ100, DJ30, GER40, UK100, FRA40, EUSTX50,   # índices
                JPN225, HKG50, AUS200, CHINA50]
 
+positions_review:                    # revisão diária das posições abertas com convicção 0–100 (decisão 2026-12-02)
+  enabled: true                      # radar/trading/conviction.py — separador "📌 Posições abertas" no dashboard
+  close_below: 30                    # convicção abaixo disto conta como "dia fraco"
+  confirm_days: 2                    # dias fracos seguidos para fechar (evita fechar por um dia mau)
+  min_age_days: 3                    # nunca fecha posições com menos de 3 dias (dar tempo ao trade)
+  auto_close: true                   # fecha sozinho na conta DEMO para libertar caixa (false = só avisa)
+
 consol_orb:                          # consolidação contraída → direção pelo ORB → CFD 2x com stop MÓVEL 10% (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py
   skip_pinned: false                 # decisão final 2026-11-29: INCLUIR as presas (com aviso); true = não armar ações "presas" (faixa 60 sessões < 6%: típico de OPA pendente)

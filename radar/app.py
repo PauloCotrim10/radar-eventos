@@ -259,6 +259,25 @@ class Radar:
             if armed:
                 txt += f"\n➡️ {len(armed)} armadas na conta eToro DEMO (entrada automática pela MM11 de 4h)."
         self.send_system(txt)
+        try:   # diagnóstico: as ações líquidas com RSI semanal < 35 e o motivo de estarem (ou não) armadas
+            from radar.trading import diag
+            from radar.trading.etoro_util import tradable
+            near = rw.scan(d, days, set(cs["ticker"]), threshold=35).join(
+                rw.corporate_action_flag(d), on="ticker", how="left").with_columns(pl.col("suspect").fill_null(False))
+            ok_near = {t for t, w in tradable(self._rsi_client(), near["ticker"].to_list()).items() if "long" in w}
+            armed_t = {a["ticker"] for a in armed} | set(rsi_long.armed_now(self.store, _date.today())["ticker"].to_list()
+                                                         if not rsi_long.armed_now(self.store, _date.today()).is_empty() else [])
+            near = near.with_columns(armed=pl.col("ticker").is_in(list(armed_t)), tradable=pl.col("ticker").is_in(list(ok_near)),
+                                     nome=pl.col("ticker").replace_strict(names, default=""))
+            near = near.with_columns(reason=diag.first_fail([
+                (pl.col("rsi_w") < rsi_long.ARM_RSI, f"RSI semanal ≥ {rsi_long.ARM_RSI:g}"),
+                (~pl.col("suspect"), "possível cisão (RSI falseado)"),
+                (pl.col("tradable"), "não existe / sem long na eToro"),
+                (pl.col("armed"), "não armada"),
+            ], "armada — à espera do cruzamento da MM11 de 4h"))
+            diag.save_rank(self.store, "rsi_semanal", near.sort("rsi_w"), ["nome", "rsi_w", "close", "adv20", "week_end"])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("rsi_debug_failed", error=str(exc)[:200])
         return {"candidates": c.select("ticker", "rsi_w", "close", "suspect").to_dicts(), "armed": armed}
 
     def rsi_long_cfg(self) -> dict:
@@ -281,6 +300,16 @@ class Radar:
             log.error("rsi247_scan_failed", error=str(exc)[:300])
             return {}
         self.store.record_health("rsi_weekly:scan_247", ok=True, rows=last.height)
+        try:
+            from radar.trading import diag
+            at = {a["ticker"] for a in armed}
+            dbg = last.with_columns(armed=pl.col("ticker").is_in(list(at)) | (pl.col("rsi_w") < rsi_long.ARM_RSI))
+            dbg = dbg.with_columns(reason=pl.when(pl.col("rsi_w") < rsi_long.ARM_RSI).then(pl.lit("armado (RSI < 24)"))
+                                   .otherwise(pl.format("RSI semanal {} ≥ 24 — regra de queda não se aplica; ver tendência 24/7",
+                                                        pl.col("rsi_w").round(1))))
+            diag.save_rank(self.store, "rsi_247", dbg.sort("rsi_w"), ["rsi_w", "close", "week_end"])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("rsi247_debug_failed", error=str(exc)[:200])
         if notify and not last.is_empty():
             low = last.head(5)
             txt = (f"🌐 <b>RSI semanal — ativos 24/7</b> (cripto, metais, energia, índices; DEMO / VIRTUAL, não é "
@@ -350,6 +379,9 @@ class Radar:
                 cand = cand.filter(pl.col("ticker").is_in(list(ok)))
             session = next_session(d["date"].max())
             tf.arm(self.store, cand, session)
+            from radar.trading import diag
+            dbg = tf.debug_rank(d, set(cand["ticker"]), trends, caps=dict(zip(capt["ticker"], capt["market_cap"])))
+            diag.save_rank(self.store, "tendencia", dbg, ["close", "run10", "rvol", "adv20", "cap", "sessions", "trend"])
         except Exception as exc:  # noqa: BLE001
             self.store.record_health("tf:arm", ok=False, error=str(exc))
             log.error("tf_arm_failed", error=str(exc)[:300])
@@ -386,12 +418,47 @@ class Radar:
                             and ((x.get("day") or {}).get("c") or (x.get("lastTrade") or {}).get("p") or 0) >= tf.MIN_PRICE]
                 tf.check(self.store, c, lambda t: fetch_hourly(m, t, today - _td(days=20), today), gainers_fn=gainers,
                          notify=self.send_system)
+            elif step == "check_247":
+                from radar.trading.rsi_long import bars_247
+                from radar.trading.conviction import _closes
+                tf.check_247(self.store, c, sorted(self.assets_247()), lambda t: bars_247(c, t), notify=self.send_system,
+                             daily_fn=lambda t: _closes(c, c.instrument_id(t), "OneDay", 80))
             else:
                 tf.reconcile(self.store, c, notify=self.send_system)
             self.store.record_health(f"tf:{step}", ok=True)
         except Exception as exc:  # noqa: BLE001
             self.store.record_health(f"tf:{step}", ok=False, error=str(exc))
             log.error("tf_failed", step=step, error=str(exc)[:300])
+
+    # ------------------------------------------------------------------ revisão diária das posições abertas (DEMO)
+    def positions_cfg(self) -> dict:
+        return self.s.get("positions_review", {}) or {}
+
+    def positions_review(self, count_day: bool = True) -> dict:
+        """Convicção 0–100 de cada posição aberta; fecha as de convicção baixa persistente (decisão 2026-12-02).
+        count_day=False: só atualiza o separador (não conta dias nem fecha)."""
+        cfg = self.positions_cfg()
+        if not cfg.get("enabled"):
+            return {}
+        from radar.trading import conviction as cv
+        try:
+            df = cv.review(self.store, self._rsi_client(), notify=self.send_system,
+                           close_below=int(cfg.get("close_below", 30)), confirm_days=int(cfg.get("confirm_days", 2)),
+                           min_age_days=int(cfg.get("min_age_days", 3)), auto_close=bool(cfg.get("auto_close", True)),
+                           count_day=count_day)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("positions:review", ok=False, error=str(exc))
+            log.error("positions_review_failed", error=str(exc)[:300])
+            return {}
+        self.store.record_health("positions:review", ok=True, rows=df.height)
+        if count_day and not df.is_empty():
+            d = df.sort("conviction")
+            lines = [f"📌 <b>Posições abertas (DEMO)</b> — {d.height}, convicção média {d['conviction'].mean():.0f}/100. "
+                     f"Fecho automático abaixo de {cfg.get('close_below', 30)} durante {cfg.get('confirm_days', 2)} dias."]
+            for r in d.head(8).iter_rows(named=True):
+                lines.append(f"• {r['ticker']} ({r['strategy']}) {r['conviction']}/100 · ${r['pnl']:+,.0f} · {r['action']}")
+            self.send_system("\n".join(lines))
+        return {"positions": df.height}
 
     # ------------------------------------------------------------------ consolidação + ORB (trailing 10%, DEMO)
     def consol_cfg(self) -> dict:
@@ -430,6 +497,13 @@ class Radar:
             self.store.record_health("consol:arm", ok=False, error=str(exc))
             log.error("consol_arm_failed", error=str(exc)[:300])
             return {}
+        try:
+            from radar.trading import diag
+            dbg = co.debug_rank(d, set(armed["ticker"]) if not armed.is_empty() else set(), trends)
+            diag.save_rank(self.store, "consolidacao", dbg,
+                           ["close", "range20", "range60", "range120", "adv20", "trend", "pinned", "likely_deal"])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("consol_debug_failed", error=str(exc)[:200])
         self.store.record_health("consol:arm", ok=True, rows=armed.height)
         if not armed.is_empty():
             names = dict(zip(cs["ticker"], cs["name"]))

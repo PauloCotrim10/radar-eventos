@@ -52,6 +52,10 @@ class EtoroBroker:
         invested = sum(float(x.get("amount") or 0) for x in p.get("positions") or [])
         return float(p.get("credit") or 0) + invested + float(p.get("unrealizedPnL") or 0)
 
+    def cash(self) -> float:
+        """Caixa disponível — base do tamanho das entradas (decisão do utilizador 2026-12-02)."""
+        return float(self.c.portfolio().get("credit") or 0)
+
     def prices(self, symbols: list[str], today: date) -> dict[str, float]:
         ids = {s: self.c.instrument_id(s) for s in symbols}
         rates = self.c.rates([i for i in ids.values() if i])
@@ -131,6 +135,10 @@ class AlpacaBroker:
 
     def equity(self) -> float:
         return float(self.c.account().get("equity") or 0)
+
+    def cash(self) -> float:
+        a = self.c.account()
+        return float(a.get("cash") or a.get("equity") or 0)
 
     def prices(self, symbols: list[str], today: date) -> dict[str, float]:
         out = {}

@@ -30,8 +30,9 @@ import polars as pl
 from radar.core.logging import get_logger
 from radar.paper.brokers import nyse_open
 from radar.technical.trend import allows as trend_allows
-from radar.trading.etoro_util import margin_for, tradable
-from radar.trading.rsi_long import CASH_BUFFER, quote_ok, resample
+from radar.trading import diag
+from radar.trading.etoro_util import margin_from_cash, tradable
+from radar.trading.rsi_long import quote_ok, resample
 
 log = get_logger("trading.trend_follow")
 NY = ZoneInfo("America/New_York")
@@ -89,6 +90,39 @@ def candidates(daily: pl.DataFrame, trends: pl.DataFrame | None = None, caps: di
         "ticker", "date", "close", "run10", "rvol", "adv20", pl.col("n").alias("sessions"), "trend", "score")
 
 
+def debug_rank(daily: pl.DataFrame, armed: set[str], trends: pl.DataFrame | None = None, caps: dict | None = None,
+               top: int = 80) -> pl.DataFrame:
+    """As `top` ações com maior subida desde o mínimo de 10 sessões, com o motivo de estarem ou não em vigilância."""
+    by = lambda e: e.over("ticker", order_by="date")  # noqa: E731
+    f = daily.sort("ticker", "date").with_columns(
+        n=by(pl.int_range(pl.len())) + 1, ma5=by(pl.col("close").rolling_mean(5)),
+        low10=by(pl.col("low").rolling_min(10, min_samples=5)),
+        adv20=by((pl.col("close") * pl.col("volume")).rolling_mean(20, min_samples=5)),
+        vol20=by(pl.col("volume").shift(1).rolling_mean(20, min_samples=5)))
+    c = f.sort("date").group_by("ticker").last().with_columns(
+        run10=pl.col("close") / pl.col("low10") - 1, rvol=pl.col("volume") / pl.col("vol20"))
+    c = c.filter((pl.col("close") >= MIN_PRICE) & (pl.col("adv20") >= 5e6) & pl.col("run10").is_not_null())
+    c = c.sort("run10", descending=True).head(top)
+    cap = pl.col("ticker").replace_strict(caps or {}, default=None, return_dtype=pl.Float64)
+    c = c.with_columns(cap=cap)
+    if trends is not None and not trends.is_empty():
+        c = c.join(trends.select("ticker", "trend"), on="ticker", how="left")
+    else:
+        c = c.with_columns(trend=pl.lit(None, pl.Utf8))
+    c = c.with_columns(armed=pl.col("ticker").is_in(list(armed)))
+    reason = diag.first_fail([
+        (pl.col("n") >= MIN_SESSIONS, f"menos de {MIN_SESSIONS} sessões"),
+        (pl.col("adv20") >= MIN_ADV, "volume < $20M/dia"),
+        (pl.col("cap").fill_null(0) >= MIN_CAP, "capitalização < $2 mil M (ou desconhecida)"),
+        (pl.col("run10") >= MIN_RUN, "subida < 10% desde o mínimo de 10 sessões"),
+        (pl.col("close") > pl.col("ma5"), "fecho abaixo da MM5"),
+        (pl.col("trend").fill_null("LATERAL") != "BAIXA", "tendência diária em BAIXA"),
+        (pl.col("armed"), f"fora do top {TOP_N} ou fora da eToro"),
+    ], "em vigilância")
+    return c.with_columns(reason=reason).select("ticker", "armed", "reason", "close", "run10", "rvol", "adv20", "cap",
+                                                pl.col("n").alias("sessions"), "trend")
+
+
 def arm(store, cand: pl.DataFrame, session: date) -> pl.DataFrame:
     ensure(store)
     store.execute("DELETE FROM tf_armed WHERE session = ?", [session])
@@ -141,20 +175,29 @@ def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None
     eq = cash + sum(float(x.get("amount") or 0) for x in p.get("positions") or []) + float(p.get("unrealizedPnL") or 0)
     out = []
     for t in todo:
-        if "long" not in ways.get(t, {}) or not trend_allows(trends.get(t), "long"):
+        if "long" not in ways.get(t, {}):
+            diag.log_check(store, "tendencia", t, "fora", "não existe / sem long na eToro")
+            continue
+        if not trend_allows(trends.get(t), "long"):
+            diag.log_check(store, "tendencia", t, "bloqueada", f"tendência diária {trends.get(t)}")
             continue
         ok, c4, ma11 = trigger_4h(hourly_fn(t), now)
         if not ok:
+            diag.log_check(store, "tendencia", t, "à espera",
+                           "sem barras de 4h suficientes" if c4 is None else
+                           f"4h: fecho ${c4:.2f} vs MM11 ${ma11:.2f} — {'abaixo da MM11' if c4 <= ma11 else 'MM11 não está a subir / abaixo da MM20'}")
             continue
         lev, settle = ways[t]["long"]
-        amount = margin_for(eq, RISK_PCT, lev, TRAIL_PCT)
-        if amount > cash - CASH_BUFFER * eq:
+        amount = margin_from_cash(cash, RISK_PCT, lev, TRAIL_PCT)          # % sobre a caixa disponível
+        if not amount:
             log.info("tf_no_cash", ticker=t)
+            diag.log_check(store, "tendencia", t, "bloqueada", "caixa disponível abaixo do mínimo de ordem")
             break
         iid = client.instrument_id(t)
         q = client.rates([iid]).get(iid) or {}
         px = quote_ok(q, now)                                       # cotação recente e spread ≤ 0,5%
         if not px:
+            diag.log_check(store, "tendencia", t, "à espera", "cotação da eToro velha ou spread > 0,5%")
             continue
         stop = round(px * (1 - TRAIL_PCT), 4)
         tid = f"tf|{t}|{session}"
@@ -166,9 +209,11 @@ def check(store, client, hourly_fn, gainers_fn=None, now: datetime | None = None
             store.upsert_df("tf_trades", pl.DataFrame([{"trade_id": tid, "ticker": t, "session": session,
                                                         "origin": names[t], "status": "rejected",
                                                         "note": str(exc)[:200], "updated_at": datetime.now(timezone.utc)}]))
+            diag.log_check(store, "tendencia", t, "recusada", str(exc)[:200])
             if notify:
                 notify(f"⚠️ <b>{LABEL}</b> — LONG {t} (tendência) recusado pela eToro: {str(exc)[:150]}")
             continue
+        diag.log_check(store, "tendencia", t, "ENTROU", f"long a ~${px:.2f}, {lev}x, stop móvel 10% ({names[t]})")
         oid = res.get("orderId")
         store.upsert_df("tf_trades", pl.DataFrame([{
             "trade_id": tid, "ticker": t, "session": session, "origin": names[t], "status": "submitted",
@@ -207,3 +252,103 @@ def reconcile(store, client, notify=None) -> None:
             _upd(store, r["trade_id"], status="stopped", exit_date=date.today(), note="saída pelo stop móvel")
             if notify:
                 notify(f"⚪ <b>{LABEL}</b> — {r['ticker']} (tendência) fechada pelo stop móvel de 10%.")
+
+
+# ------------------------------------------------------------------------------------------ 4. ativos 24/7 (velas eToro)
+def trigger_bars(b4: pl.DataFrame, b8: pl.DataFrame, now: datetime) -> tuple[bool, str]:
+    """Ativos 24/7: vela de 4h completa acima da MM11 a subir E vela de 8h acima da MM20 a subir (tendência maior)."""
+    nu = now.astimezone(timezone.utc)
+    b4 = b4.filter(pl.col("end") <= nu).with_columns(ma=pl.col("close").rolling_mean(MA_FAST)).drop_nulls("ma")
+    b8 = b8.filter(pl.col("end") <= nu).with_columns(ma=pl.col("close").rolling_mean(MA_SLOW)).drop_nulls("ma")
+    if b4.height < 3 or b8.height < 3:
+        return False, "velas insuficientes"
+    l4, p4, l8, p8 = b4.row(-1, named=True), b4.row(-3, named=True), b8.row(-1, named=True), b8.row(-3, named=True)
+    txt = f"4h {l4['close']:.2f} vs MM11 {l4['ma']:.2f}; 8h {l8['close']:.2f} vs MM20 {l8['ma']:.2f}"
+    if not (l4["close"] > l4["ma"] and l4["ma"] > p4["ma"]):
+        return False, txt + " — 4h abaixo da MM11 ou MM11 a descer"
+    if not (l8["close"] > l8["ma"] and l8["ma"] > p8["ma"]):
+        return False, txt + " — tendência de 8h não confirma (abaixo da MM20 ou a descer)"
+    return True, txt
+
+
+def daily_trend_ok(closes: list[float] | None) -> tuple[bool, str]:
+    """"Trend is your friend" na escala DIÁRIA (2026-12-02: a 1.ª ronda 24/7 comprou ressaltos de 4h/8h dentro de
+    quedas diárias — prata de $67 para $43, BTC de $87k para $60k). Exige fecho > MM20 a subir (5 dias) e > MM50."""
+    if not closes or len(closes) < 50:
+        return True, "sem histórico diário suficiente (filtro ignorado)"
+    c = closes[-1]
+    m20, m20p, m50 = sum(closes[-20:]) / 20, sum(closes[-25:-5]) / 20, sum(closes[-50:]) / 50
+    txt = f"diário {c:.2f} vs MM20 {m20:.2f} / MM50 {m50:.2f}"
+    if c <= m20 or m20 <= m20p:
+        return False, txt + " — abaixo da MM20 diária ou MM20 a descer"
+    if c <= m50:
+        return False, txt + " — abaixo da MM50 diária"
+    return True, txt
+
+
+def check_247(store, client, symbols: list[str], bars_fn, now: datetime | None = None, notify=None,
+              daily_fn=None) -> list[dict]:
+    """Ouro, prata, cripto, índices… (decisão do utilizador 2026-12-01): mesma regra de tendência, 24 h por dia.
+    daily_fn(t) → fechos diários: só entra se a tendência DIÁRIA também for de alta (daily_trend_ok)."""
+    now = now or datetime.now(timezone.utc)
+    ensure(store)
+    day = now.astimezone(timezone.utc).date()
+    busy = set(store.query("SELECT ticker FROM tf_trades WHERE status IN ('submitted', 'open')")["ticker"])
+    ways = tradable(client, [s for s in symbols if s not in busy])
+    p = client.portfolio()
+    cash = float(p.get("credit") or 0)
+    eq = cash + sum(float(x.get("amount") or 0) for x in p.get("positions") or []) + float(p.get("unrealizedPnL") or 0)
+    out = []
+    for t in symbols:
+        if t in busy:
+            diag.log_check(store, "tendencia_247", t, "em posição", "já tem posição aberta")
+            continue
+        if "long" not in ways.get(t, {}):
+            diag.log_check(store, "tendencia_247", t, "fora", "não existe / sem long na eToro")
+            continue
+        bars = bars_fn(t)
+        if not bars:
+            diag.log_check(store, "tendencia_247", t, "à espera", "sem velas da eToro")
+            continue
+        ok, why = trigger_bars(bars[0], bars[1], now)
+        if not ok:
+            diag.log_check(store, "tendencia_247", t, "à espera", why)
+            continue
+        if daily_fn is not None:
+            dok, dwhy = daily_trend_ok(daily_fn(t))
+            if not dok:
+                diag.log_check(store, "tendencia_247", t, "à espera", f"{why}; tendência diária contra: {dwhy}")
+                continue
+            why = f"{why}; {dwhy}"
+        lev, settle = ways[t]["long"]
+        amount = margin_from_cash(cash, RISK_PCT, lev, TRAIL_PCT)          # % sobre a caixa disponível
+        if not amount:
+            diag.log_check(store, "tendencia_247", t, "bloqueada", "caixa disponível abaixo do mínimo de ordem")
+            break
+        iid = client.instrument_id(t)
+        px = quote_ok(client.rates([iid]).get(iid) or {}, now)
+        if not px:
+            diag.log_check(store, "tendencia_247", t, "à espera", "cotação velha ou spread > 0,5% (mercado fechado?)")
+            continue
+        stop = round(px * (1 - TRAIL_PCT), 4)
+        tid = f"tf|{t}|{day}"
+        try:
+            res = client.open_position(iid, "long", amount, lev, stop, request_id=tid, trailing=True,
+                                       settlement=settle) or {}
+        except Exception as exc:  # noqa: BLE001
+            diag.log_check(store, "tendencia_247", t, "recusada", str(exc)[:200])
+            if notify:
+                notify(f"⚠️ <b>{LABEL}</b> — LONG {t} (tendência 24/7) recusado pela eToro: {str(exc)[:150]}")
+            continue
+        store.upsert_df("tf_trades", pl.DataFrame([{
+            "trade_id": tid, "ticker": t, "session": day, "origin": "24/7", "status": "submitted", "instrument_id": iid,
+            "amount": amount, "leverage": lev, "ref_price": px, "stop_price": stop,
+            "entry_order_id": str(res.get("orderId")) if res.get("orderId") else None,
+            "updated_at": datetime.now(timezone.utc)}]))
+        cash -= amount
+        diag.log_check(store, "tendencia_247", t, "ENTROU", f"long a ~{px:.2f}, {lev}x, stop móvel 10% — {why}")
+        out.append({"ticker": t, "amount": amount, "ref_price": px})
+        if notify:
+            notify(f"🚀 <b>{LABEL}</b> — LONG {t} (tendência 24/7: {why}), {lev}x: margem ${amount:,.0f} "
+                   f"(exposição ${amount * lev:,.0f}) @ ~{px:.2f}, stop MÓVEL 10% (risco ≈ 1% do capital).")
+    return out

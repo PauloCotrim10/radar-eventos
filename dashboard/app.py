@@ -59,9 +59,11 @@ sh_trades, sh_curve, sh_intents = load("shadow_trades"), load("shadow_curve"), l
 c_armed, c_trades, r_armed, r_trades = load("consol_armed"), load("consol_trades"), load("rsi_armed"), load("rsi_trades")
 trends = load("trend_state")
 tf_armed, tf_trades = load("tf_armed"), load("tf_trades")
+s_rank, s_checks = load("strategy_rank"), load("strategy_checks")
+p_review, p_closes = load("position_review"), load("position_closes")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
-                "Shadow (técnico)", "Consolidação, RSI e tendência", "🔥 Rank global"])
+                "Shadow (técnico)", "Consolidação, RSI e tendência", "🔥 Rank global", "🛠 Debug estratégias", "📌 Posições abertas"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -382,3 +384,105 @@ with tabs[10]:
             det = lay.filter(pl.col("ticker") == pick).sort("points", descending=True)
             st.dataframe(det.select("layer", "points", "detail"), use_container_width=True, hide_index=True,
                          column_config={"points": st.column_config.NumberColumn("pontos", format="%+.1f")})
+
+# ------------------------------------------------------------------------------------------ debug das estratégias
+with tabs[11]:
+    st.subheader("🛠 Debug — o que está na calha em cada estratégia, armado ou não, e porquê")
+    st.caption("Ranking feito na última lista (fecho / arranque do radar) com o motivo de cada ticker estar armado ou de "
+               "ter ficado de fora (a 1.ª condição que falhou), e a ÚLTIMA decisão de cada verificação durante a sessão. "
+               "Use isto para me dizer o que corrigir. eToro DEMO / VIRTUAL.")
+    import json as _json
+
+    def _rank(strategy):
+        if s_rank.is_empty():
+            return pl.DataFrame()
+        r = s_rank.filter(pl.col("strategy") == strategy).sort("rank")
+        if r.is_empty():
+            return r
+        m = pl.DataFrame([_json.loads(x) for x in r["metrics"].to_list()])
+        out = pl.concat([r.select("rank", "ticker", "armed", "reason"), m], how="horizontal")
+        if not s_checks.is_empty():
+            ch = s_checks.filter(pl.col("strategy") == strategy).select(
+                "ticker", pl.col("decision").alias("última decisão"), pl.col("reason").alias("detalhe"),
+                pl.col("ts").dt.convert_time_zone("Europe/Lisbon").dt.strftime("%d/%m %H:%M").alias("quando (Lisboa)"))
+            out = out.join(ch, on="ticker", how="left")
+        return out
+
+    def _checks(strategy):
+        if s_checks.is_empty():
+            return pl.DataFrame()
+        return s_checks.filter(pl.col("strategy") == strategy).sort("ts", descending=True).select(
+            "ticker", pl.col("decision").alias("decisão"), pl.col("reason").alias("detalhe"),
+            pl.col("ts").dt.convert_time_zone("Europe/Lisbon").dt.strftime("%d/%m %H:%M").alias("quando (Lisboa)"))
+
+    def _show(df, upd_strategy=None, pct_cols=()):
+        if df.is_empty():
+            st.info("Sem dados ainda (aparecem depois da próxima lista / verificação).")
+            return
+        if upd_strategy and not s_rank.is_empty():
+            u = s_rank.filter(pl.col("strategy") == upd_strategy)["updated_at"].max()
+            if u is not None:
+                st.caption(f"Lista de {u.astimezone():%d/%m %H:%M} · {df.filter(pl.col('armed')).height if 'armed' in df.columns else 0} armado(s)")
+        only = st.toggle("Só armados", key=f"only_{upd_strategy}_{id(df)}") if "armed" in df.columns else False
+        view = df.filter(pl.col("armed")) if only else df
+        cfg = {c: st.column_config.NumberColumn(c, format="percent") for c in pct_cols if c in view.columns}
+        st.dataframe(view, use_container_width=True, hide_index=True, height=560, column_config=cfg)
+
+    sub = st.tabs(["🚀 Tendência (ações)", "🌐 Tendência 24/7", "📦 Consolidação + ORB", "📉 RSI semanal (ações)",
+                   "🌐 RSI semanal 24/7", "🔻 Short de gaps"])
+    with sub[0]:
+        st.caption("Top 80 por subida desde o mínimo de 10 sessões. Entra quando a vela de 4h fecha acima da MM11 a subir.")
+        _show(_rank("tendencia"), "tendencia", ("run10",))
+    with sub[1]:
+        st.caption("Ouro, prata, cripto, índices… Entra quando a vela de 4h fecha acima da MM11 a subir E a de 8h está "
+                   "acima da MM20 a subir. Verificado de 4 em 4 h, todos os dias.")
+        _show(_checks("tendencia_247"))
+    with sub[2]:
+        st.caption("As 80 ações líquidas mais contraídas. Entra no 1.º rompimento da faixa de 5 min a favor da tendência.")
+        _show(_rank("consolidacao"), "consolidacao", ("range20", "range60", "range120"))
+    with sub[3]:
+        st.caption("Ações líquidas com RSI semanal < 35. Arma abaixo de 24; entra no cruzamento da MM11 de 4h.")
+        _show(_rank("rsi_semanal"), "rsi_semanal")
+    with sub[4]:
+        _show(_rank("rsi_247"), "rsi_247")
+    with sub[5]:
+        st.caption("Lista da véspera (volume ≥ 3× a média). Short às 9:31 NY se abrir ≥ +10%, stop móvel 15%.")
+        if watch.is_empty():
+            st.info("Sem lista.")
+        else:
+            st.dataframe(watch.sort("vol_x", descending=True), use_container_width=True, hide_index=True)
+
+
+# ------------------------------------------------------------------------------------------ posições abertas
+with tabs[12]:
+    st.subheader("📌 Posições abertas na eToro DEMO — convicção 0 a 100")
+    st.caption("Revista todos os dias às 16:20 NY (e atualizada de 4 em 4 h). Convicção = tendência diária (35) + gatilho "
+               "de 4h (25) + folga até ao stop (25) + impulso de 5 dias (15). Abaixo de 30 durante 2 revisões seguidas "
+               "(e com ≥ 3 dias) a posição é fechada para libertar caixa. Stop = stop móvel atual na eToro; alvo = "
+               "referência de 3 R (o fecho da véspera no short de gaps). Conta virtual — não é aconselhamento.")
+    if p_review.is_empty():
+        st.info("Ainda sem revisão (corre 12 min depois de o radar arrancar).")
+    else:
+        u = p_review["updated_at"].max()
+        c = st.columns(4)
+        c[0].metric("Posições", p_review.height)
+        c[1].metric("Convicção média", f"{p_review['conviction'].mean():.0f}/100")
+        c[2].metric("Resultado aberto", f"${p_review['pnl'].sum():+,.0f}")
+        c[3].metric("Em vigilância (< 30)", p_review.filter(pl.col("conviction") < 30).height)
+        if u is not None:
+            st.caption(f"Atualizado às {u.astimezone():%d/%m %H:%M}")
+        view = p_review.sort("conviction").select(
+            "ticker", "strategy", "direction", "conviction", "action", "entry", "price", "stop", "target", "pnl",
+            "pnl_pct", "margin", "leverage", "c_trend", "c_4h", "c_cushion", "c_mom", "why", "opened_at")
+        st.dataframe(view, use_container_width=True, hide_index=True, height=600, column_config={
+            "ticker": "Ativo", "strategy": "Estratégia", "direction": "Sentido",
+            "conviction": st.column_config.ProgressColumn("Convicção", min_value=0, max_value=100, format="%d"),
+            "action": "Ação", "entry": "Entrada", "price": "Preço", "stop": "Stop (móvel)", "target": "Alvo (ref.)",
+            "pnl": st.column_config.NumberColumn("Resultado $", format="%.2f"),
+            "pnl_pct": st.column_config.NumberColumn("Resultado % margem", format="percent"),
+            "margin": st.column_config.NumberColumn("Margem $", format="%.0f"), "leverage": "Alav.",
+            "c_trend": "Tendência /35", "c_4h": "4h /25", "c_cushion": "Folga /25", "c_mom": "Impulso /15",
+            "why": "O que pesa contra", "opened_at": "Aberta em"})
+    if not p_closes.is_empty():
+        st.markdown("**Fechadas por convicção baixa**")
+        st.dataframe(p_closes.sort("closed_at", descending=True), use_container_width=True, hide_index=True)

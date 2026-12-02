@@ -116,8 +116,19 @@ def build_scheduler(radar) -> BlockingScheduler:
         for tm in TF_TIMES:
             sched.add_job(radar.tf_step, CronTrigger(day_of_week="mon-fri", hour=tm.hour, minute=tm.minute, timezone=ny),
                           args=["check"], id=f"tf:check_{tm.hour:02d}{tm.minute:02d}", misfire_grace_time=600)
-        sched.add_job(radar.tf_step, CronTrigger(day_of_week="mon-fri", hour="10-16", minute=17, timezone=ny),
-                      args=["reconcile"], id="tf:reconcile")
+        sched.add_job(radar.tf_step, CronTrigger(minute=17), args=["reconcile"], id="tf:reconcile")
+        if radar.assets_247():   # ouro, prata, cripto, índices… (decisão 2026-12-01): após cada vela de 4h, todos os dias
+            sched.add_job(radar.tf_step, CronTrigger(hour="0,4,8,12,16,20", minute=3, timezone="UTC"),
+                          args=["check_247"], id="tf:check_247", misfire_grace_time=600)
+            sched.add_job(radar.tf_step, args=["check_247"], id="tf:check_247_startup",
+                          next_run_time=datetime.now(sched.timezone) + timedelta(minutes=10))
+    if radar.positions_cfg().get("enabled"):   # revisão das posições abertas com convicção 0–100 (decisão 2026-12-02)
+        sched.add_job(radar.positions_review, CronTrigger(hour=16, minute=20, timezone="America/New_York"),
+                      id="positions:review", misfire_grace_time=3600)            # revisão diária (conta dias e fecha)
+        sched.add_job(radar.positions_review, CronTrigger(hour="0,4,8,12,16,20", minute=30, timezone="UTC"),
+                      kwargs={"count_day": False}, id="positions:refresh", misfire_grace_time=600)
+        sched.add_job(radar.positions_review, kwargs={"count_day": False}, id="positions:startup",
+                      next_run_time=datetime.now(sched.timezone) + timedelta(minutes=12))
     if radar.consol_cfg().get("enabled"):   # consolidação + ORB (eToro DEMO, trailing 10%), decisão 2026-11-29
         ny = "America/New_York"
         sched.add_job(radar.consol_arm, CronTrigger(day_of_week="mon-fri", hour=19, minute=50, timezone=ny),

@@ -29,7 +29,8 @@ import polars as pl
 from radar.core.logging import get_logger
 from radar.paper.brokers import nyse_open
 from radar.technical.trend import allows as trend_allows
-from radar.trading.etoro_util import margin_for, tradable
+from radar.trading import diag
+from radar.trading.etoro_util import margin_from_cash, tradable
 
 log = get_logger("trading.consol_orb")
 NY = ZoneInfo("America/New_York")
@@ -84,6 +85,37 @@ def candidates(daily: pl.DataFrame) -> pl.DataFrame:
     c = c.with_columns(pinned=pl.col("range60") < PINNED_RANGE)
     c = c.with_columns(likely_deal=pl.col("pinned") & (pl.col("range120").fill_null(0) > DEAL_JUMP))
     return c.select("ticker", "date", "close", "range20", "range60", "range120", "adv20", "pinned", "likely_deal").sort("range20")
+
+
+def debug_rank(daily: pl.DataFrame, armed: set[str], trends: pl.DataFrame | None = None, top: int = 80) -> pl.DataFrame:
+    """As `top` ações líquidas mais contraídas (faixa de 20 sessões) com o motivo de estarem ou não armadas."""
+    by = lambda e: e.over("ticker", order_by="date")  # noqa: E731
+    f = daily.with_columns(
+        adv20=by((pl.col("close") * pl.col("volume")).shift(1).rolling_mean(20)),
+        range20=by(pl.col("high").rolling_max(20)) / by(pl.col("low").rolling_min(20)) - 1,
+        range60=by(pl.col("high").rolling_max(60)) / by(pl.col("low").rolling_min(60)) - 1,
+        range120=by(pl.col("high").rolling_max(120)) / by(pl.col("low").rolling_min(120)) - 1)
+    last = f["date"].max()
+    c = f.filter((pl.col("date") == last) & (pl.col("close") >= MIN_PRICE) & (pl.col("adv20") >= MIN_ADV)
+                 & pl.col("range20").is_not_null()).sort("range20").head(top)
+    if trends is not None and not trends.is_empty():
+        c = c.join(trends.select("ticker", "trend"), on="ticker", how="left")
+    else:
+        c = c.with_columns(trend=pl.lit(None, pl.Utf8))
+    pinned = pl.col("range60") < PINNED_RANGE
+    c = c.with_columns(pinned=pinned, likely_deal=pinned & (pl.col("range120").fill_null(0) > DEAL_JUMP),
+                       armed=pl.col("ticker").is_in(list(armed)))
+    reason = diag.first_fail([
+        (pl.col("range20") <= MAX_RANGE20, f"faixa 20 sessões > {MAX_RANGE20:.0%}"),
+        (pl.col("range60") <= MAX_RANGE60, f"faixa 60 sessões > {MAX_RANGE60:.0%}"),
+        ((pl.col("range20") <= CONTRACTION * pl.col("range60")) | pinned, "não está a contrair (faixa 20 > 0,6 × faixa 60)"),
+        (pl.col("armed"), "fora da eToro ou presa excluída"),
+    ], "armada")
+    c = c.with_columns(reason=pl.when(pl.col("armed") & pl.col("likely_deal")).then(pl.lit("armada ⚠️ OPA provável"))
+                       .when(pl.col("armed") & pl.col("pinned")).then(pl.lit("armada ⚠️ presa"))
+                       .otherwise(reason))
+    return c.select("ticker", "armed", "reason", "close", "range20", "range60", "range120", "adv20", "trend",
+                    "pinned", "likely_deal")
 
 
 def arm(store, cand: pl.DataFrame, session: date, skip_pinned: bool = False) -> pl.DataFrame:
@@ -155,10 +187,12 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
     for a in armed.iter_rows(named=True):
         t = a["ticker"]
         if not ok.get(t):
+            diag.log_check(store, "consolidacao", t, "fora", "não existe / não negociável na eToro")
             continue
         if t not in ranges:
             orng = opening_range(bars5_fn(t, session), session)
             if not orng:
+                diag.log_check(store, "consolidacao", t, "à espera", "1.ª barra de 5 min ainda indisponível")
                 continue                    # a 1.ª barra de 5 min ainda não está disponível
             ranges[t] = orng
         iid = client.instrument_id(t)
@@ -176,16 +210,24 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
         q = quotes.get(iid) or {}
         px = q.get("lastExecution") or q.get("ask")
         if not px or str(q.get("date", ""))[:10] != session.isoformat():
+            diag.log_check(store, "consolidacao", t, "à espera", "sem cotação de hoje na eToro")
             continue
         d = direction(float(px), *orng)
-        if d is None or d not in ok[t]:
+        if d is None:
+            diag.log_check(store, "consolidacao", t, "à espera",
+                           f"dentro da faixa de abertura ${orng[1]:.2f}–${orng[0]:.2f} (preço ${float(px):.2f})")
+            continue
+        if d not in ok[t]:
+            diag.log_check(store, "consolidacao", t, "bloqueada", f"rompeu para {d}, mas a eToro não permite {d}")
             continue
         if not trend_allows(a.get("trend"), d):      # "trend is your friend": rompimento contra a tendência não entra
+            diag.log_check(store, "consolidacao", t, "bloqueada", f"rompeu para {d} contra a tendência {a.get('trend')}")
             continue
         lev, settle = ok[t][d]
-        amount = margin_for(eq, RISK_PCT, lev, TRAIL_PCT)
-        if amount > cash - CASH_BUFFER * eq:
+        amount = margin_from_cash(cash, RISK_PCT, lev, TRAIL_PCT)          # % sobre a caixa disponível
+        if not amount:
             log.info("consol_no_cash", ticker=t)
+            diag.log_check(store, "consolidacao", t, "bloqueada", "caixa disponível abaixo do mínimo de ordem")
             continue
         fill_ref = float((q.get("ask") or px) if d == "long" else (q.get("bid") or px))
         stop = round(fill_ref * (1 - TRAIL_PCT) if d == "long" else fill_ref * (1 + TRAIL_PCT), 4)
@@ -197,9 +239,11 @@ def check(store, client, bars5_fn, now: datetime | None = None, notify=None, ski
             store.upsert_df("consol_trades", pl.DataFrame([{"trade_id": tid, "ticker": t, "session": session,
                                                             "direction": d, "status": "rejected", "note": str(exc)[:200],
                                                             "updated_at": datetime.now(timezone.utc)}]))
+            diag.log_check(store, "consolidacao", t, "recusada", str(exc)[:200])
             if notify:
                 notify(f"⚠️ <b>{LABEL}</b> — {d.upper()} {t} recusado pela eToro: {str(exc)[:150]}")
             continue
+        diag.log_check(store, "consolidacao", t, "ENTROU", f"{d} a ~${fill_ref:.2f}, {lev}x, stop móvel 10%")
         oid = res.get("orderId")
         store.upsert_df("consol_trades", pl.DataFrame([{
             "trade_id": tid, "ticker": t, "session": session, "direction": d, "orh": orng[0], "orl": orng[1],
