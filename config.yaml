@@ -241,7 +241,7 @@ maintenance:                        # Dia 5 — robustez
 
 paper_trading:
   short_fade:                       # candidato do backtest (reports/short_fade_*.md) — SÓ simulação
-    enabled: true                   # chave do eToro confirmada como Demo pelo utilizador (2026-11-28)
+    enabled: false                  # DESLIGADO 2026-12-03 (fase 0b aprovada): shorts fora até BAIXA confirmada por R2 (era true desde 2026-11-28)
     broker: etoro                   # etoro (DEMO: ETORO_API_KEY + ETORO_USER_KEY de ambiente Demo) | alpaca (PAPER)
     min_gap: 0.10                   # abertura ≥ +10% face ao fecho anterior (preço às 9:31 NY)
     min_vol_x: 3.0                  # volume da véspera ≥ 3× a média de 20 sessões
@@ -280,8 +280,8 @@ rsi_weekly_long:                     # RSI(14) semanal < 20 → LONG na conta eT
   # às 20:00 NY se a cotação da eToro tiver ≤ 5 min e spread ≤ 0,5%.
   # Ativos 24/7 (decisão 2026-11-30): mesma regra com as velas da eToro, verificados de 4 em 4 h todos os dias.
   # Símbolos da eToro (pesquisa internalSymbolFull); todos aceitam long CFD 2x na conta Demo (verificado 2026-11-30).
-  assets_247: [BTC, ETH, SOL, XRP, ADA, BNB, DOGE, LTC,              # cripto
-               GOLD, SILVER, PLATINUM, OIL, NATGAS,                   # metais e energia
+  assets_247: [GOLD,                                                 # cripto FORA (decisão do utilizador: comissões altas)
+               SILVER, PLATINUM, OIL, NATGAS,                         # metais e energia
                SPX500, NSDQ100, DJ30, GER40, UK100, FRA40, EUSTX50,   # índices
                JPN225, HKG50, AUS200, CHINA50]
 
@@ -299,6 +299,7 @@ positions_review:                    # revisão diária das posições abertas c
   auto_close: false                  # fecho automático DESLIGADO (decisão 2026-12-02); true = fecha após confirm_days
   confirm_days: 2                    # (só com auto_close) dias fracos seguidos para fechar
   min_age_days: 3                    # (só com auto_close) nunca fecha posições com menos de 3 dias
+  exempt: ["Momentum ações"]         # 2026-12-03: fora do break-even, trailing e aperto de stop (detenção mensal; o backtest não tinha stop)
 
 consol_orb:                          # consolidação contraída → direção pelo ORB → CFD 2x com stop MÓVEL 10% (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py
@@ -309,6 +310,7 @@ exposure:                            # limite de risco concentrado (2026-12-02) 
 
 market_regime:                       # FILTRO DE MERCADO (SPY) nas entradas em ações — pedido do utilizador 2026-12-02
   enabled: true                      # radar/trading/market_regime.py; base: breadth_spy_3anos_2026-12-02.xlsx (S&P 500, 752 sessões)
+  allow_shorts: false                # 2026-12-03 (fase 0b aprovada): NENHUMA estratégia com este filtro abre shorts — o lado short da bússola perdeu em 2021–26
   require_trend: true                # e LONG só com o SPY em tendência diária de ALTA (fecho > MM20 a subir e > MM50); SHORT só em BAIXA
   long_min_day: 0.005                # SPY ≥ +0,5% no dia → só LONGS (a maioria das ações sobe em 3 de 4 dias)
   short_max_day: -0.005              # SPY ≤ −0,5% no dia → só SHORTS; entre −0,5% e +0,5% NENHUM trade (lateral)
@@ -321,9 +323,22 @@ market_regime:                       # FILTRO DE MERCADO (SPY) nas entradas em a
 
 trend_follow:                        # seguimento de tendência — LONG em impulso a favor da tendência (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-12-01 (BE, ANT): radar/trading/trend_follow.py
+  stocks: false                      # 2026-12-03: entradas em AÇÕES pausadas a pedido do utilizador (perdeu no backtest: −3,2%/ano); 24/7 continua; posições abertas seguem até ao stop móvel
   require_stock_trend: true          # 2026-12-02: só ações com tendência DIÁRIA de alta (fecho > MM20 a subir e > MM50)
   risk_pct: 0.005                    # 2026-12-02: risco por trade 1% → 0,5% (a Tendência perde no backtest; sobe quando mostrar resultados ao vivo)
   cash_reserve: 0.30                 # 2026-12-02: a Tendência não usa os últimos 30% do capital — reserva para o RSI semanal e o Short de gaps
   # candidatas: preço ≥ $5, volume ≥ $20M/dia, capitalização ≥ $2 mil M, ≥ 5 sessões (IPOs incluídos), fecho ≥ +10% acima do mínimo de 10
   # sessões e acima da MM5, tendência diária não em BAIXA; top 40 + maiores subidas do dia (≥ +8%).
   # entrada: barra de 4h completa acima da MM11 a subir (e da MM20). Risco 1% por posição, 2x (ou 1x), stop móvel 10%.
+
+divergence_rsi:                      # FASE 0b (aprovada 2026-12-03) — radar/trading/divergence.py — eToro DEMO
+  enabled: true                      # divergência de RSI em 1h (fundo mais baixo, RSI mais alto), SÓ LONG, SÓ com o SPY em ALTA (R1: > MM20 a subir e > MM50)
+  risk_pct: 0.01                     # risco por trade = 1% do capital (o stop no fundo define o tamanho); backtest OOS 33%/ano, DD −9,5%
+  max_gross: 5.0                     # exposição total da família ≤ 5× o capital (a 2% de risco chegou a 8,7× no backtest)
+  universe: [GLD, SLV, USO, UNG, SPY, QQQ, IWM, TLT, GDX, XLE, SMH, EEM, FXI, EWZ, CPER, UUP, PPLT, XLK, XLF, XLB]
+  # sinal: fundos k=3 barras, anterior a 3–40 barras, RSI14 anterior < 30; stop 0,5% abaixo do fundo; alvo 3R; saída às 30 sessões
+
+momentum_stocks:                     # FASE 0b (aprovada 2026-12-03) — radar/trading/momentum.py — eToro DEMO
+  enabled: true                      # top 20 por momentum 12-1 meses; abre/rebalanceia (21 sessões) só com o SPY em ALTA (R2: > MM200 e MM50 > MM200)
+  capital_pct: 0.50                  # metade do capital, 1/20 por ação, 1× (sem alavancagem); LATERAL mantém; BAIXA fecha tudo
+  top_n: 20                          # backtest OOS ~50%/ano com drawdown −46% (Monte Carlo até −69%): parte de ALTO risco

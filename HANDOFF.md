@@ -87,6 +87,18 @@ Estado detalhado: `README.md`.
    seguinte à 1.ª lista (19:30 NY). A API do eToro foi implementada pela documentação e testada só com simulação:
    na 1.ª execução real (demo) confirmar nomes de campos (ex.: `unrealizedPnL`, formato de `date` nas cotações).
 
+## Fase 0b — bússola SPY (aprovada pelo utilizador em 2026-12-03, só paper)
+- **Divergência RSI 1h** (`radar/trading/divergence.py`, config `divergence_rsi`): só long, só com o SPY em ALTA (R1:
+  > MM20 a subir e > MM50, no fecho anterior); 20 ETFs; risco 1%/trade, exposição ≤ 5×; stop no fundo −0,5%, alvo 3R,
+  saída às 30 sessões. Tabela `div_trades`. Verificações 9:35 e HH:17 (10–15 h NY); gestão às :02/:32.
+- **Momentum ações top 20** (`radar/trading/momentum.py`, config `momentum_stocks`): abre/rebalanceia de 21 em 21 sessões
+  só com R2 em ALTA (SPY > MM200 e MM50 > MM200); LATERAL mantém; BAIXA fecha tudo. 50% do capital, 1×, stop de
+  catástrofe −50%. Exclui ações com saltos > 50% num dia (dados errados). Tabelas `mom_trades`, `mom_rebalances`.
+  Fora do break-even/trailing/aperto de stop (`positions_review.exempt`).
+- **Shorts desligados**: `market_regime.allow_shorts: false` (Consolidação+ORB) e `paper_trading.short_fade.enabled: false`.
+- Cripto retirada de `assets_247`. Base: `Fase0b_Bussola_SPY.xlsx` e o relatório da fase 0 (secção "Fase 0b").
+- `tests/test_f13f_live.py::test_money_flow_sub_uses_store` já falhava antes (depende da data).
+
 ## Decisões em vigor (não mudar sem perguntar)
 - Só sinais e paper trading; nenhuma ordem real. Nenhum serviço pago novo sem aprovação.
 - **Block trades:** Massive Starter não tem trades individuais → só agregados; upgrade NÃO aprovado.

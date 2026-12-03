@@ -27,7 +27,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-DEFAULTS = {"enabled": True, "long_min_day": 0.005, "short_max_day": -0.005, "require_trend": True}
+DEFAULTS = {"enabled": True, "long_min_day": 0.005, "short_max_day": -0.005, "require_trend": True,
+            "allow_shorts": True}
+# allow_shorts: False (decisão do utilizador 2026-12-03, fase 0b): com a bússola SPY o lado short perdeu em TODAS as
+# variantes de 2021–26 → nenhuma estratégia com filtro de mercado abre shorts, nem com o mercado fechado.
 
 
 @dataclass
@@ -42,6 +45,8 @@ class Regime:
 
     def allows(self, direction: str) -> tuple[bool, str]:
         c = {**DEFAULTS, **(self.cfg or {})}
+        if direction == "short" and not c.get("allow_shorts", True):
+            return False, "shorts desligados (fase 0b: o lado short da bússola perdeu em 2021–26)"
         if not c.get("enabled", True):
             return True, "filtro de mercado desligado"
         txt = self.describe()

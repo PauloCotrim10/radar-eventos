@@ -414,8 +414,8 @@ class Radar:
 
     def tf_arm(self) -> dict:
         """Depois do fecho: as 40 ações líquidas em maior impulso (sem tendência em BAIXA) ficam em vigilância."""
-        if not self.tf_cfg().get("enabled"):
-            return {}
+        if not self.tf_cfg().get("enabled") or not self.tf_cfg().get("stocks", True):
+            return {}                         # 2026-12-03: Tendência em AÇÕES pausada (perdeu no backtest)
         from datetime import date as _date, timedelta as _td
 
         from radar.trading import trend_follow as tf
@@ -459,6 +459,8 @@ class Radar:
         if not self.tf_cfg().get("enabled"):
             return
         from radar.trading import trend_follow as tf
+        if step == "check" and not self.tf_cfg().get("stocks", True):
+            return                            # 2026-12-03: entradas em ações pausadas; 24/7 e reconciliação continuam
         try:
             c = self._rsi_client()
             if step == "check":
@@ -492,6 +494,83 @@ class Radar:
             self.store.record_health(f"tf:{step}", ok=False, error=str(exc))
             log.error("tf_failed", step=step, error=str(exc)[:300])
 
+    # ------------------------------------------------------------------ bússola SPY (fase 0b, aprovada 2026-12-03)
+    def _spy_closes_before_today(self, days: int) -> list[float]:
+        """Fechos diários do SPY até à sessão ANTERIOR (a bússola é lida no fecho de ontem, como no backtest)."""
+        from datetime import datetime as _dt, timedelta as _td
+        from zoneinfo import ZoneInfo
+        today = _dt.now(ZoneInfo("America/New_York")).date()
+        d = self.store.query("SELECT date, close FROM prices_daily WHERE ticker = 'SPY' AND date < ? AND date >= ? "
+                             "ORDER BY date", [today, today - _td(days=days)])
+        closes = d["close"].to_list()
+        try:                                  # a base ainda sem o fecho de ontem → fecho anterior da Massive
+            from radar.sources.massive import MassiveSource
+            js = (MassiveSource(self.s.secrets.massive_api_key).get_json(
+                "/v2/snapshot/locale/us/markets/stocks/tickers/SPY", {}, ttl=0) or {}).get("ticker") or {}
+            prev = (js.get("prevDay") or {}).get("c")     # as tarefas da bússola só correm durante a sessão
+            if prev and (not closes or abs(closes[-1] / float(prev) - 1) > 0.0005):
+                closes = closes + [float(prev)]
+        except Exception as exc:  # noqa: BLE001
+            log.info("compass_snapshot_unavailable", error=str(exc)[:150])
+        return closes
+
+    def div_cfg(self) -> dict:
+        return self.s.get("divergence_rsi", {}) or {}
+
+    def div_step(self, step: str) -> None:
+        """Divergência de RSI 1h, só long, só com o SPY em ALTA (R1: > MM20 a subir e > MM50)."""
+        if not self.div_cfg().get("enabled"):
+            return
+        from radar.trading import divergence as dv
+        try:
+            cfg = self.div_cfg()
+            dv.RISK_PCT = float(cfg.get("risk_pct", dv.RISK_PCT))
+            dv.MAX_GROSS = float(cfg.get("max_gross", dv.MAX_GROSS))
+            c = self._rsi_client()
+            if step == "check":
+                from datetime import date as _date, timedelta as _td
+
+                from radar.sources.massive import MassiveSource
+                from radar.trading import market_regime as mr
+                from radar.trading.rsi_long import fetch_hourly
+                m = MassiveSource(self.s.secrets.massive_api_key)
+                today = _date.today()
+                trend = mr.daily_trend(self._spy_closes_before_today(130))[0]
+                dv.check(self.store, c, lambda t: fetch_hourly(m, t, today - _td(days=60), today), trend,
+                         notify=self.send_system, universe=[str(x).upper() for x in cfg.get("universe") or dv.UNIVERSE])
+            else:
+                dv.manage(self.store, c, notify=self.send_system)
+            self.store.record_health(f"div:{step}", ok=True)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"div:{step}", ok=False, error=str(exc))
+            log.error("div_failed", step=step, error=str(exc)[:300])
+
+    def mom_cfg(self) -> dict:
+        return self.s.get("momentum_stocks", {}) or {}
+
+    def mom_step(self, step: str) -> None:
+        """Momentum de ações top 20, abre só com o SPY em ALTA (R2: > MM200 e MM50 > MM200); BAIXA fecha tudo."""
+        if not self.mom_cfg().get("enabled"):
+            return
+        from radar.trading import momentum as mo
+        try:
+            cfg = self.mom_cfg()
+            mo.CAPITAL_PCT = float(cfg.get("capital_pct", mo.CAPITAL_PCT))
+            mo.TOP_N = int(cfg.get("top_n", mo.TOP_N))
+            c = self._rsi_client()
+            if step == "rebalance":
+                from datetime import datetime as _dt
+                from zoneinfo import ZoneInfo
+                regime = mo.trend_r2(self._spy_closes_before_today(320))
+                today = _dt.now(ZoneInfo("America/New_York")).date()
+                mo.step(self.store, c, regime, lambda: mo.rank(mo.load_stats(self.store, today)), notify=self.send_system)
+            else:
+                mo.reconcile(self.store, c, notify=self.send_system)
+            self.store.record_health(f"mom:{step}", ok=True)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"mom:{step}", ok=False, error=str(exc))
+            log.error("mom_failed", step=step, error=str(exc)[:300])
+
     # ------------------------------------------------------------------ revisão diária das posições abertas (DEMO)
     def positions_cfg(self) -> dict:
         return self.s.get("positions_review", {}) or {}
@@ -503,6 +582,7 @@ class Radar:
         from radar.trading import conviction as cv
         try:
             cfg = self.positions_cfg()
+            cv.EXEMPT = set(cfg.get("exempt", sorted(cv.EXEMPT)) or [])
             trail = {"enabled": bool(cfg.get("profit_trail", True)), "lock": cfg.get("trail_lock", 0.5),
                      "trail_min": cfg.get("trail_min", 0.015), "trail_max": cfg.get("trail_max", 0.03)}
             moved = cv.breakeven_all(self.store, self._rsi_client(), trigger=float(cfg.get("breakeven_at", 0.04)),
@@ -522,6 +602,7 @@ class Radar:
             return {}
         from radar.trading import conviction as cv
         try:
+            cv.EXEMPT = set(cfg.get("exempt", sorted(cv.EXEMPT)) or [])
             df = cv.review(self.store, self._rsi_client(), notify=self.send_system,
                            close_below=int(cfg.get("close_below", 30)), confirm_days=int(cfg.get("confirm_days", 2)),
                            min_age_days=int(cfg.get("min_age_days", 3)), auto_close=bool(cfg.get("auto_close", False)),

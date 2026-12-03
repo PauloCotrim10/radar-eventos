@@ -30,8 +30,11 @@ from radar.trading import diag
 
 LABEL = "Gestão de posições (DEMO)"
 STOP_PCT = {"RSI semanal": 0.10, "Tendência": 0.10, "Tendência 24/7": 0.10, "Consolidação + ORB": 0.10,
-            "Short de gaps": 0.15}
+            "Short de gaps": 0.15, "Divergência RSI 1h": 0.015, "Momentum ações": 0.50}
 DEFAULT_STOP = 0.10
+# Estratégias fora do break-even, do trailing de lucro e do aperto de stop (config positions_review.exempt).
+# 2026-12-03: o Momentum mantém posições um mês e o backtest não tinha stop — um trailing de 1,5–3% desfazia-o.
+EXEMPT: set[str] = {"Momentum ações"}
 TARGET_R = 3.0
 
 SCHEMA_SQL = """
@@ -59,6 +62,10 @@ _SOURCES = [
                       "NULL::DOUBLE AS prev_close FROM consol_trades WHERE position_id IS NOT NULL"),
     ("paper_trades", "SELECT position_id, ticker, 'Short de gaps' AS strategy, 'short' AS direction, "
                      "prev_close FROM paper_trades WHERE position_id IS NOT NULL"),
+    ("div_trades", "SELECT position_id, ticker, 'Divergência RSI 1h' AS strategy, 'long' AS direction, "
+                   "NULL::DOUBLE AS prev_close FROM div_trades WHERE position_id IS NOT NULL"),
+    ("mom_trades", "SELECT position_id, ticker, 'Momentum ações' AS strategy, 'long' AS direction, "
+                   "NULL::DOUBLE AS prev_close FROM mom_trades WHERE position_id IS NOT NULL"),
 ]
 
 
@@ -261,6 +268,8 @@ def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | No
         _BEST.pop(k, None)
     for p in pos:
         pid, iid = str(p.get("positionID")), int(p.get("instrumentID"))
+        if (origin.get(pid) or {}).get("strategy") in EXEMPT:
+            continue                                           # gestão própria (ex.: Momentum mensal)
         s = 1 if p.get("isBuy") else -1
         entry = float(p.get("openRate") or 0)
         price = float((p.get("unrealizedPnL") or {}).get("closeRate") or 0)
@@ -363,7 +372,7 @@ def review(store, client, now: datetime | None = None, notify=None, *, close_bel
         tight_pct, tightened_at = old.get("tight_pct"), old.get("tightened_at")
         if sc["conviction"] < close_below:
             action = f"vigiar ({low}/{confirm_days} dias abaixo de {close_below})"
-            if tighten:
+            if tighten and strategy not in EXEMPT:
                 dist = tight_distance(daily, tight_min, tight_max)
                 new = tightened_stop(direction, price, stop, dist)
                 if new is None:

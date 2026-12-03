@@ -123,6 +123,20 @@ def build_scheduler(radar) -> BlockingScheduler:
                           args=["check_247"], id="tf:check_247", misfire_grace_time=600)
             sched.add_job(radar.tf_step, args=["check_247"], id="tf:check_247_startup",
                           next_run_time=datetime.now(sched.timezone) + timedelta(minutes=10))
+    if radar.div_cfg().get("enabled"):   # divergência RSI 1h, só long com o SPY em ALTA (fase 0b, aprovada 2026-12-03)
+        from radar.trading.divergence import CHECK_TIMES as DIV_TIMES
+        ny = "America/New_York"
+        for tm in DIV_TIMES:     # 9:35 (sinais da última barra de ontem) e depois de cada barra de 1h (+15 min de atraso)
+            sched.add_job(radar.div_step, CronTrigger(day_of_week="mon-fri", hour=tm.hour, minute=tm.minute, timezone=ny),
+                          args=["check"], id=f"div:check_{tm.hour:02d}{tm.minute:02d}", misfire_grace_time=600)
+        sched.add_job(radar.div_step, CronTrigger(day_of_week="mon-fri", hour="9-15", minute="2,32", timezone=ny),
+                      args=["manage"], id="div:manage", misfire_grace_time=600)   # alvo 3R, 30 sessões, reconciliação
+    if radar.mom_cfg().get("enabled"):   # momentum de ações top 20 com a bússola R2 (fase 0b, aprovada 2026-12-03)
+        ny = "America/New_York"
+        sched.add_job(radar.mom_step, CronTrigger(day_of_week="mon-fri", hour=9, minute=40, timezone=ny),
+                      args=["rebalance"], id="mom:rebalance", misfire_grace_time=3600)
+        sched.add_job(radar.mom_step, CronTrigger(day_of_week="mon-fri", hour="10-16", minute=27, timezone=ny),
+                      args=["reconcile"], id="mom:reconcile", misfire_grace_time=600)
     if radar.positions_cfg().get("enabled"):   # revisão das posições abertas com convicção 0–100 (decisão 2026-12-02)
         sched.add_job(radar.positions_review, CronTrigger(hour=16, minute=20, timezone="America/New_York"),
                       id="positions:review", misfire_grace_time=3600)            # revisão diária (conta dias e fecha)
