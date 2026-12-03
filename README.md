@@ -289,6 +289,17 @@ num mês são tratadas como desdobramentos, não fluxos.
   `meta.top_funds` = fundos com peso ≥ 1,5. Sem ranking, todos valem 1 (comportamento anterior).
 - `python -m radar funds [--backfill N] [--rank]` mostra o estado do histórico e o top do ranking (com a tarefa parada).
 
+## Trading da fase 0b — bússola SPY (eToro DEMO, aprovado 2026-12-03)
+
+Backtest walk-forward 2021–26 (`Fase0b_Bussola_SPY.xlsx`): com a bússola SPY só o lado long ganha. Em produção, só paper:
+- **Divergência RSI 1h** — `radar/trading/divergence.py` (config `divergence_rsi`): long com o SPY em ALTA (R1), 20 ETFs,
+  risco 1%/trade, exposição ≤ 5×, stop no fundo, alvo 3R, 30 sessões. Backtest: 33%/ano, queda máx. −9,5%.
+- **Momentum ações top 20** — `radar/trading/momentum.py` (config `momentum_stocks`): R2 (MM50/MM200) em ALTA abre,
+  LATERAL mantém, BAIXA fecha; 50% do capital a 1×. Backtest: ~50%/ano, queda máx. −46%.
+- **Disjuntores e kill switch** — `radar/trading/risk_guard.py` (config `risk_guard`; `python -m radar killswitch …`).
+- **Relatório demo vs backtest** — `radar/trading/demo_report.py`, domingo 18:20; portão: 4–8 semanas e 30 trades.
+- Shorts desligados, Tendência em ações pausada, cripto fora. Operação: ver `RUNBOOK.md`.
+
 ## Calendário
 
 - **Dia 1:** setup, smoke test, core (universo, `Signal`, scoring, DuckDB, scheduler), ingestão Quiver e preços Massive, primeiro alerta de teste.
@@ -321,6 +332,8 @@ tests/         pytest (dados sintéticos no formato real da Quiver/Massive)
 ```
 
 ## Comandos
+
+`python -m radar killswitch on|off|status [--close-all]` · `python -m radar demo-report [--send]` (ver `RUNBOOK.md`)
 
 ```powershell
 $py = "$env:USERPROFILE\.venvs\radar-eventos\Scripts\python.exe"

@@ -6,6 +6,7 @@
   python -m radar funds [--backfill N] [--rank] [--n 15]   ranking de fundos 13F por alpha histórico
   python -m radar health                                   estado das fontes
   python -m radar run                                      scheduler 24/7
+  python -m radar killswitch on|off|status [--close-all]   kill switch manual (sem entradas novas)
 """
 
 from __future__ import annotations
@@ -33,11 +34,26 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("report", help="resumo pre | post | weekly (mostra; --send envia para o Telegram)")
     p.add_argument("kind", choices=["pre", "post", "weekly"]); p.add_argument("--send", action="store_true")
     sub.add_parser("export-dashboard", help="exporta os parquets do dashboard")
+    p = sub.add_parser("demo-report", help="relatório demo vs backtest da fase 0b (--send envia para o Telegram)")
+    p.add_argument("--send", action="store_true")
     sub.add_parser("health")
     sub.add_parser("run")
+    p = sub.add_parser("killswitch", help="kill switch manual: on | off | status (não usa a base; funciona com a tarefa a correr)")
+    p.add_argument("action", choices=["on", "off", "status"])
+    p.add_argument("--close-all", action="store_true", help="com 'on': fecha também todas as posições da conta DEMO")
     args = ap.parse_args(argv)
 
     s = settings()
+    if args.cmd == "killswitch":
+        from radar.trading import risk_guard as rg
+        if args.action == "on":
+            print(f"KILL SWITCH LIGADO: {rg.kill_on(s.data_dir, args.close_all)} — sem entradas novas"
+                  + (" e fecho de todas as posições no próximo passo (≤ 15 min)" if args.close_all else ""))
+        elif args.action == "off":
+            print("kill switch desligado" if rg.kill_off(s.data_dir) else "kill switch já estava desligado")
+        else:
+            print(rg.kill_status(s.data_dir) or "desligado")
+        return 0
     setup_logging(s.secrets.all_values(), s.log_dir / "radar.log")
     from radar.app import Radar
     radar = Radar(s)
@@ -75,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"hit={r['hit_90'] * 100:4.0f}% peso={r['weight']:.2f}")
     elif args.cmd == "report":
         print(radar.report(args.kind, send=args.send))
+    elif args.cmd == "demo-report":
+        print(radar.demo_report(send=args.send))
     elif args.cmd == "export-dashboard":
         print(radar.export_dashboard())
     elif args.cmd == "rescore":

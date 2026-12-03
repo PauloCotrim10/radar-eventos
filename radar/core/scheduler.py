@@ -123,6 +123,10 @@ def build_scheduler(radar) -> BlockingScheduler:
                           args=["check_247"], id="tf:check_247", misfire_grace_time=600)
             sched.add_job(radar.tf_step, args=["check_247"], id="tf:check_247_startup",
                           next_run_time=datetime.now(sched.timezone) + timedelta(minutes=10))
+    if radar.risk_cfg().get("enabled", True):   # disjuntores (drawdown/perda diária/semanal) + kill switch, 2026-12-03
+        sched.add_job(radar.risk_step, CronTrigger(minute="*/15"), id="risk:step",
+                      next_run_time=datetime.now(sched.timezone) + timedelta(minutes=2))
+    sched.add_job(radar.demo_report, CronTrigger(day_of_week="sun", hour=18, minute=20), id="demo:report")  # Lisboa
     if radar.div_cfg().get("enabled"):   # divergência RSI 1h, só long com o SPY em ALTA (fase 0b, aprovada 2026-12-03)
         from radar.trading.divergence import CHECK_TIMES as DIV_TIMES
         ny = "America/New_York"

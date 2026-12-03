@@ -295,7 +295,8 @@ class Store:
         return r[0] if r else None
 
     def price_dates(self) -> set[date]:
-        return {r[0] for r in self.con.execute("SELECT DISTINCT date FROM prices_daily").fetchall()}
+        with self._lock:          # 2026-12-03: sem o cadeado colidia com outros jobs ("connection is busy")
+            return {r[0] for r in self.con.execute("SELECT DISTINCT date FROM prices_daily").fetchall()}
 
     # --------------------------------------------------------------- saúde das fontes
     def record_health(self, source: str, ok: bool, rows: int = 0, error: str | None = None) -> None:

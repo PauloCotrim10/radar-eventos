@@ -130,7 +130,12 @@ def _close(store, client, r: dict, why: str, today: date, notify=None) -> bool:
     except Exception as exc:  # noqa: BLE001
         diag.log_check(store, "momentum", r["ticker"], "fecho falhou", str(exc)[:200])
         return False
-    _upd(store, r["trade_id"], status="closed", exit_date=today, note=why)
+    try:
+        q = client.rates([int(r["instrument_id"])]).get(int(r["instrument_id"])) or {}
+        px = float(q.get("bid") or 0) or None
+    except Exception:  # noqa: BLE001
+        px = None
+    _upd(store, r["trade_id"], status="closed", exit_date=today, exit_price=px, note=why)
     diag.log_check(store, "momentum", r["ticker"], "SAIU", why)
     return True
 

@@ -331,6 +331,8 @@ class Radar:
         only: "stock" (ações, horário alargado 4:00–20:00 NY) | "247" (cripto/metais/índices, velas eToro) | None."""
         if not self.rsi_long_cfg().get("enabled"):
             return
+        if step == "check" and not self._entries_ok("rsi_long"):
+            return
         from radar.trading import rsi_long
         try:
             c = self._rsi_client()
@@ -461,6 +463,8 @@ class Radar:
         from radar.trading import trend_follow as tf
         if step == "check" and not self.tf_cfg().get("stocks", True):
             return                            # 2026-12-03: entradas em ações pausadas; 24/7 e reconciliação continuam
+        if step in ("check", "check_247") and not self._entries_ok("tendencia"):
+            return
         try:
             c = self._rsi_client()
             if step == "check":
@@ -494,6 +498,63 @@ class Radar:
             self.store.record_health(f"tf:{step}", ok=False, error=str(exc))
             log.error("tf_failed", step=step, error=str(exc)[:300])
 
+    # ------------------------------------------------------------------ disjuntores e kill switch (2026-12-03)
+    def risk_cfg(self) -> dict:
+        return self.s.get("risk_guard", {}) or {}
+
+    def _entries_ok(self, strategy: str) -> bool:
+        """False → a estratégia não abre posições novas (disjuntor de drawdown/perda ou kill switch)."""
+        if not self.risk_cfg().get("enabled", True):
+            return True
+        from radar.trading import diag, risk_guard
+        ok, why = risk_guard.entries_allowed(self.store, self.s.data_dir)
+        if not ok:
+            diag.log_check(self.store, strategy, "RISCO", "entradas paradas", why)
+        return ok
+
+    def _trading_error(self, job: str, exc: Exception) -> None:
+        """Aviso no Telegram quando um passo de trading falha (no máximo um por job a cada 6 h)."""
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        last = getattr(self, "_err_sent", {})
+        now = _dt.now(_tz.utc)
+        if now - last.get(job, now - _td(hours=7)) < _td(hours=6):
+            return
+        last[job] = now
+        self._err_sent = last
+        try:
+            self.send_system(f"⚠️ <b>Radar</b>: <code>{job}</code> falhou — {type(exc).__name__}: {str(exc)[:200]}")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def demo_report(self, send: bool = True) -> str:
+        """Relatório semanal demo vs backtest da fase 0b, com o portão de 4–8 semanas e 30 trades."""
+        from datetime import date as _date
+
+        from radar.trading import demo_report as dr
+        try:
+            start = _date.fromisoformat(str(self.risk_cfg().get("start", "2026-12-03")))
+            txt = dr.run(self.store, self.s.data_dir, start, notify=self.send_system if send else None)
+            self.store.record_health("demo:report", ok=True)
+            return txt
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("demo:report", ok=False, error=str(exc))
+            log.error("demo_report_failed", error=str(exc)[:300])
+            self._trading_error("demo:report", exc)
+            return f"erro: {exc}"
+
+    def risk_step(self) -> None:
+        if not self.risk_cfg().get("enabled", True):
+            return
+        from radar.trading import risk_guard
+        try:
+            st = risk_guard.step(self.store, self._rsi_client(), self.s.data_dir, self.risk_cfg(), notify=self.send_system)
+            self.store.record_health("risk:step", ok=True)
+            log.info("risk_guard", allow=st.allow, why=st.why)
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("risk:step", ok=False, error=str(exc))
+            log.error("risk_failed", error=str(exc)[:300])
+            self._trading_error("risk:step", exc)
+
     # ------------------------------------------------------------------ bússola SPY (fase 0b, aprovada 2026-12-03)
     def _spy_closes_before_today(self, days: int) -> list[float]:
         """Fechos diários do SPY até à sessão ANTERIOR (a bússola é lida no fecho de ontem, como no backtest)."""
@@ -521,6 +582,8 @@ class Radar:
         """Divergência de RSI 1h, só long, só com o SPY em ALTA (R1: > MM20 a subir e > MM50)."""
         if not self.div_cfg().get("enabled"):
             return
+        if step == "check" and not self._entries_ok("divergencia"):
+            return
         from radar.trading import divergence as dv
         try:
             cfg = self.div_cfg()
@@ -544,6 +607,7 @@ class Radar:
         except Exception as exc:  # noqa: BLE001
             self.store.record_health(f"div:{step}", ok=False, error=str(exc))
             log.error("div_failed", step=step, error=str(exc)[:300])
+            self._trading_error(f"div:{step}", exc)
 
     def mom_cfg(self) -> dict:
         return self.s.get("momentum_stocks", {}) or {}
@@ -562,6 +626,8 @@ class Radar:
                 from datetime import datetime as _dt
                 from zoneinfo import ZoneInfo
                 regime = mo.trend_r2(self._spy_closes_before_today(320))
+                if regime == "ALTA" and not self._entries_ok("momentum"):
+                    regime = "LATERAL"            # disjuntor: mantém o que tem, não abre nem rebalanceia
                 today = _dt.now(ZoneInfo("America/New_York")).date()
                 mo.step(self.store, c, regime, lambda: mo.rank(mo.load_stats(self.store, today)), notify=self.send_system)
             else:
@@ -570,6 +636,7 @@ class Radar:
         except Exception as exc:  # noqa: BLE001
             self.store.record_health(f"mom:{step}", ok=False, error=str(exc))
             log.error("mom_failed", step=step, error=str(exc)[:300])
+            self._trading_error(f"mom:{step}", exc)
 
     # ------------------------------------------------------------------ revisão diária das posições abertas (DEMO)
     def positions_cfg(self) -> dict:
@@ -688,6 +755,8 @@ class Radar:
     def consol_step(self, step: str) -> None:
         if not self.consol_cfg().get("enabled"):
             return
+        if step == "check" and not self._entries_ok("consolidacao"):
+            return
         from radar.trading import consol_orb as co
         try:
             c = self._rsi_client()
@@ -748,6 +817,8 @@ class Radar:
         return self._paper("watchlist", lambda: sf.build_watchlist(self.store, stocks, self.paper_cfg()))
 
     def paper_enter(self):
+        if not self._entries_ok("short_fade"):
+            return []
         from radar.paper import short_fade as sf
         done = self._paper("enter", lambda: sf.enter(self.store, self.paper_broker, self.paper_cfg(),
                                                       market=self.market_regime(strategy="short_fade")))

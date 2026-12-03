@@ -342,3 +342,14 @@ momentum_stocks:                     # FASE 0b (aprovada 2026-12-03) — radar/t
   enabled: true                      # top 20 por momentum 12-1 meses; abre/rebalanceia (21 sessões) só com o SPY em ALTA (R2: > MM200 e MM50 > MM200)
   capital_pct: 0.50                  # metade do capital, 1/20 por ação, 1× (sem alavancagem); LATERAL mantém; BAIXA fecha tudo
   top_n: 20                          # backtest OOS ~50%/ano com drawdown −46% (Monte Carlo até −69%): parte de ALTO risco
+
+risk_guard:                          # DISJUNTORES (prompt #2 secção 4, 2026-12-03) — radar/trading/risk_guard.py — todas as estratégias DEMO
+  enabled: true                      # verificado de 15 em 15 min; só bloqueia ENTRADAS (stops/alvos/reconciliações continuam)
+  start: "2026-12-03"                # o máximo do capital conta a partir daqui (início do teste da fase 0b)
+  dd_pause: 0.10                     # drawdown ≥ 10% → sem entradas novas
+  dd_cut: 0.15                       # drawdown ≥ 15% → fecha as posições em perda até metade da margem (uma vez) e continua parado
+  dd_resume: 0.05                    # retoma quando o drawdown volta abaixo de 5%
+  daily_loss: 0.03                   # perda ≥ 3% no dia → sem entradas até ao dia seguinte
+  weekly_loss: 0.06                  # perda ≥ 6% na semana → sem entradas até segunda
+  # kill switch manual: python -m radar killswitch on [--close-all] | off | status  (ficheiro KILL_SWITCH na pasta de dados)
+
