@@ -61,9 +61,11 @@ trends = load("trend_state")
 tf_armed, tf_trades = load("tf_armed"), load("tf_trades")
 s_rank, s_checks = load("strategy_rank"), load("strategy_checks")
 p_review, p_closes = load("position_review"), load("position_closes")
+pipe_div, pipe_mom, pipe_comp = load("pipe_div"), load("pipe_mom"), load("pipe_compass")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
-                "Shadow (técnico)", "Consolidação, RSI e tendência", "🔥 Rank global", "🛠 Debug estratégias", "📌 Posições abertas"])
+                "Shadow (técnico)", "Consolidação, RSI e tendência", "🔥 Rank global", "🛠 Debug estratégias", "📌 Posições abertas",
+                "🧭 Fase 0b — na calha"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -490,3 +492,62 @@ with tabs[12]:
     if not p_closes.is_empty():
         st.markdown("**Fechadas por convicção baixa**")
         st.dataframe(p_closes.sort("closed_at", descending=True), use_container_width=True, hide_index=True)
+
+
+# ------------------------------------------------------------------------------------------ fase 0b — na calha
+with tabs[13]:
+    st.subheader("🧭 Fase 0b — tickers na calha, por convicção 0 a 100")
+    st.caption("As duas estratégias novas (aprovadas a 03/12/2026, eToro DEMO): Divergência RSI 1h (20 ETFs, só long, "
+               "bússola R1) e Momentum ações 12-1 meses (top 20, bússola R2). A convicção mede quão perto cada ticker "
+               "está de cumprir as regras de entrada — NÃO é um sinal novo. Atualizado de hora a hora durante a "
+               "sessão de NY. Conta virtual — não é aconselhamento.")
+    if pipe_comp.is_empty():
+        st.info("Ainda sem cálculo (corre 4 min depois de o radar arrancar e de hora a hora às :20 NY).")
+    else:
+        icon = {"ALTA": "🟢", "LATERAL": "🟡", "BAIXA": "🔴"}
+        cc = st.columns(len(pipe_comp))
+        for col, r in zip(cc, pipe_comp.iter_rows(named=True)):
+            col.metric(f"Bússola {r['regra']} — {r['familia']}", f"{icon.get(r['estado'], '⚪')} {r['estado']}")
+            col.caption(r["descricao"])
+        u = pipe_comp["updated_at"].max()
+        if u is not None:
+            st.caption(f"Calculado às {u.astimezone():%d/%m %H:%M}")
+    st.markdown("#### 📉 Divergência RSI 1h")
+    st.caption("100 = sinal confirmado agora. Senão: fundo anterior com RSI < 30 (25) + preço perto/abaixo desse fundo "
+               "(20) + RSI atual acima do RSI do fundo, a divergência a formar (15) + RSI de 1h baixo agora (30) + "
+               "bússola R1 (10: ALTA 10, LATERAL 5). Só entra com R1 em ALTA.")
+    if pipe_div.is_empty():
+        st.info("Sem dados de 1h ainda.")
+    else:
+        st.dataframe(pipe_div.sort("conviction", descending=True).select(
+            "ticker", "conviction", "estado", "aberta", "price", "rsi_now", "pivot_low", "pivot_rsi", "dist_pivot",
+            "c_pivot", "c_near", "c_div", "c_rsi", "c_compass", "detalhe"),
+            use_container_width=True, hide_index=True, column_config={
+                "ticker": "ETF", "conviction": st.column_config.ProgressColumn("Convicção", min_value=0, max_value=100,
+                                                                              format="%d"),
+                "estado": "Estado", "aberta": "Já aberta", "price": "Preço", "rsi_now": st.column_config.NumberColumn(
+                    "RSI 1h", format="%.0f"), "pivot_low": "Fundo ref.", "pivot_rsi": st.column_config.NumberColumn(
+                    "RSI do fundo", format="%.0f"), "dist_pivot": st.column_config.NumberColumn("Mín. vs fundo",
+                                                                                                format="percent"),
+                "c_pivot": "Fundo RSI<30 /25", "c_near": "Perto do fundo /20", "c_div": "Divergência /15",
+                "c_rsi": "RSI baixo /30", "c_compass": "Bússola /10", "detalhe": "O que falta"})
+    st.markdown("#### 🚀 Momentum ações (12-1 meses)")
+    st.caption("Posição no ranking de momentum, entre as 40 mostradas (50: 1.º = 50, 20.º = 26) + tendência própria: fecho > MM50 e "
+               "MM50 > MM200 (20) + último mês a favor (10) + bússola R2 (20: ALTA 20, LATERAL 10). O top 20 entra "
+               "no próximo rebalanceamento (de 21 em 21 sessões, 9:40 NY) se R2 estiver em ALTA e existir na eToro.")
+    if pipe_mom.is_empty():
+        st.info("Sem ranking ainda (precisa dos preços diários de 1 ano).")
+    else:
+        st.dataframe(pipe_mom.sort("conviction", descending=True).with_columns(
+            nome=pl.col("ticker").replace_strict(names, default="")).select(
+            "ticker", "nome", "conviction", "estado", "rank", "aberta", "mom", "ret_1m", "close", "ma50", "ma200",
+            "c_rank", "c_trend", "c_month", "c_compass"),
+            use_container_width=True, hide_index=True, height=600, column_config={
+                "ticker": "Ação", "nome": "Nome", "conviction": st.column_config.ProgressColumn(
+                    "Convicção", min_value=0, max_value=100, format="%d"),
+                "estado": "Estado", "rank": "Posição", "aberta": "Já aberta",
+                "mom": st.column_config.NumberColumn("Momentum 12-1", format="percent"),
+                "ret_1m": st.column_config.NumberColumn("Último mês", format="percent"), "close": "Fecho",
+                "ma50": st.column_config.NumberColumn("MM50", format="%.2f"),
+                "ma200": st.column_config.NumberColumn("MM200", format="%.2f"),
+                "c_rank": "Ranking /50", "c_trend": "Tendência /20", "c_month": "Mês /10", "c_compass": "Bússola /20"})

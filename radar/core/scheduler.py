@@ -141,6 +141,12 @@ def build_scheduler(radar) -> BlockingScheduler:
                       args=["rebalance"], id="mom:rebalance", misfire_grace_time=3600)
         sched.add_job(radar.mom_step, CronTrigger(day_of_week="mon-fri", hour="10-16", minute=27, timezone=ny),
                       args=["reconcile"], id="mom:reconcile", misfire_grace_time=600)
+    if radar.div_cfg().get("enabled") or radar.mom_cfg().get("enabled"):   # separador "na calha" (2026-12-03)
+        sched.add_job(radar.pipeline_step, CronTrigger(day_of_week="mon-fri", hour="9-16", minute=20,
+                                                       timezone="America/New_York"),
+                      id="pipeline:refresh", misfire_grace_time=1800)    # depois de cada barra de 1h (+15 min de atraso)
+        sched.add_job(radar.pipeline_step, id="pipeline:startup",
+                      next_run_time=datetime.now(sched.timezone) + timedelta(minutes=4))
     if radar.positions_cfg().get("enabled"):   # revisão das posições abertas com convicção 0–100 (decisão 2026-12-02)
         sched.add_job(radar.positions_review, CronTrigger(hour=16, minute=20, timezone="America/New_York"),
                       id="positions:review", misfire_grace_time=3600)            # revisão diária (conta dias e fecha)

@@ -638,6 +638,27 @@ class Radar:
             log.error("mom_failed", step=step, error=str(exc)[:300])
             self._trading_error(f"mom:{step}", exc)
 
+    def pipeline_step(self) -> dict:
+        """Tickers na calha da fase 0b (Divergência RSI 1h + Momentum ações) com convicção 0–100 → dashboard."""
+        from datetime import date as _date, timedelta as _td
+
+        from radar.sources.massive import MassiveSource
+        from radar.trading import divergence as dv
+        from radar.trading import pipeline as pp
+        from radar.trading.rsi_long import fetch_hourly
+        try:
+            m = MassiveSource(self.s.secrets.massive_api_key)
+            today = _date.today()
+            res = pp.refresh(self.store, lambda t: fetch_hourly(m, t, today - _td(days=60), today),
+                             self._spy_closes_before_today(320), today,
+                             universe=[str(x).upper() for x in self.div_cfg().get("universe") or dv.UNIVERSE])
+            self.store.record_health("pipeline:refresh", ok=True, rows=res["div"] + res["mom"])
+            return res
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("pipeline:refresh", ok=False, error=str(exc))
+            log.error("pipeline_failed", error=str(exc)[:300])
+            return {}
+
     # ------------------------------------------------------------------ revisão diária das posições abertas (DEMO)
     def positions_cfg(self) -> dict:
         return self.s.get("positions_review", {}) or {}
