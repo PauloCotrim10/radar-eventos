@@ -78,6 +78,20 @@ class EtoroDemo:
                 return self._ids[symbol]
         return None
 
+    def symbol(self, instrument_id: int) -> str | None:
+        """Símbolo eToro (ex.: 18 → GOLD) — para posições abertas fora do radar (manuais / testes)."""
+        iid = int(instrument_id)
+        for s, i in self._ids.items():
+            if i == iid:
+                return s
+        js = self._req("GET", "/api/v1/market-data/instruments", self.data_limiter,
+                       params={"instrumentIds": str(iid)}) or {}
+        for it in js.get("instrumentDisplayDatas") or []:
+            if int(it.get("instrumentID", -1)) == iid and it.get("symbolFull"):
+                self._ids[str(it["symbolFull"])] = iid
+                return str(it["symbolFull"])
+        return None
+
     def rates(self, instrument_ids: list[int]) -> dict[int, dict]:
         out = {}
         for i in range(0, len(instrument_ids), 100):

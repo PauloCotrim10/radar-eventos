@@ -25,7 +25,7 @@ DIR = settings().data_dir / "dashboard"
 COLORS = alt.Scale(domain=["bull", "bear", "neutral"], range=["#1a9850", "#d73027", "#8c8c8c"])
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60)   # 2026-12-03: era 300 s; a exportação passou a ser de 5 em 5 min
 def load(name: str) -> pl.DataFrame:
     p = DIR / f"{name}.parquet"
     return pl.read_parquet(p) if p.exists() else pl.DataFrame()

@@ -322,6 +322,14 @@ def target_for(strategy: str, direction: str, entry: float, prev_close: float | 
 
 
 # ------------------------------------------------------------------------------------------ revisão diária
+def _symbol(client, iid: int) -> str:
+    """Nome de uma posição sem origem no radar (manual / teste); '#id' se a eToro não responder."""
+    try:
+        return getattr(client, "symbol", lambda _i: None)(iid) or f"#{iid}"
+    except Exception:  # noqa: BLE001
+        return f"#{iid}"
+
+
 def _closes(client, iid: int, interval: str, count: int) -> list[float]:
     try:
         rows = client.candles(iid, interval, count)
@@ -349,7 +357,7 @@ def review(store, client, now: datetime | None = None, notify=None, *, close_bel
         o = origin.get(pid) or {}
         direction = o.get("direction") or ("long" if p.get("isBuy") else "short")
         strategy = o.get("strategy") or "manual / teste"
-        ticker = o.get("ticker") or f"#{iid}"
+        ticker = o.get("ticker") or _symbol(client, iid)
         u = p.get("unrealizedPnL") or {}
         entry = float(p.get("openRate") or 0)
         price = float(u.get("closeRate") or entry)

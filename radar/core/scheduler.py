@@ -144,12 +144,12 @@ def build_scheduler(radar) -> BlockingScheduler:
     if radar.positions_cfg().get("enabled"):   # revisão das posições abertas com convicção 0–100 (decisão 2026-12-02)
         sched.add_job(radar.positions_review, CronTrigger(hour=16, minute=20, timezone="America/New_York"),
                       id="positions:review", misfire_grace_time=3600)            # revisão diária (conta dias e fecha)
-        sched.add_job(radar.positions_review, CronTrigger(hour="0,4,8,12,16,20", minute=30, timezone="UTC"),
-                      kwargs={"count_day": False}, id="positions:refresh", misfire_grace_time=600)
+        # 2026-12-03: de 5 em 5 min (era de 4 em 4 h) — o separador mostrava posições já fechadas durante horas
+        sched.add_job(radar.positions_review, IntervalTrigger(minutes=5), kwargs={"count_day": False},
+                      id="positions:refresh", misfire_grace_time=240,
+                      next_run_time=datetime.now(sched.timezone) + timedelta(minutes=2))
         sched.add_job(radar.positions_breakeven, CronTrigger(minute="*/5"), id="positions:breakeven",
                       next_run_time=datetime.now(sched.timezone) + timedelta(minutes=1))   # +5% → break-even
-        sched.add_job(radar.positions_review, kwargs={"count_day": False}, id="positions:startup",
-                      next_run_time=datetime.now(sched.timezone) + timedelta(minutes=12))
     if radar.consol_cfg().get("enabled"):   # consolidação + ORB (eToro DEMO, trailing 10%), decisão 2026-11-29
         ny = "America/New_York"
         sched.add_job(radar.consol_arm, CronTrigger(day_of_week="mon-fri", hour=19, minute=50, timezone=ny),
@@ -181,8 +181,8 @@ def build_scheduler(radar) -> BlockingScheduler:
         if run_at > datetime.now(lis):
             sched.add_job(radar.gonogo, DateTrigger(run_date=f"{final_day} 19:00:00", timezone="Europe/Lisbon"),
                           kwargs={"final": True}, id="report:gonogo_final")
-    sched.add_job(radar.export_dashboard, IntervalTrigger(minutes=15), id="dashboard:export",
-                  next_run_time=datetime.now(sched.timezone) + timedelta(minutes=1))
+    sched.add_job(radar.export_dashboard, IntervalTrigger(minutes=5), id="dashboard:export",   # era 15 min (2026-12-03)
+                  next_run_time=datetime.now(sched.timezone) + timedelta(minutes=3))
     # preços do dia: Massive grouped daily fica disponível depois do fecho (21:00 Lisboa) + atraso
     sched.add_job(radar.refresh_prices_recent, CronTrigger(day_of_week="mon-fri", hour=23, minute=15),
                   id="prices:daily")
