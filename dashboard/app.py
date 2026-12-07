@@ -62,10 +62,11 @@ tf_armed, tf_trades = load("tf_armed"), load("tf_trades")
 s_rank, s_checks = load("strategy_rank"), load("strategy_checks")
 p_review, p_closes = load("position_review"), load("position_closes")
 pipe_div, pipe_mom, pipe_comp = load("pipe_div"), load("pipe_mom"), load("pipe_compass")
+g_state, g_levels, g_bars, g_trades = load("gold_state"), load("gold_levels"), load("gold_bars"), load("gold_trades")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
                 "Shadow (técnico)", "Consolidação, RSI e tendência", "🔥 Rank global", "🛠 Debug estratégias", "📌 Posições abertas",
-                "🧭 Fase 0b — na calha"])
+                "🧭 Fase 0b — na calha", "🥇 Ouro"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -551,3 +552,113 @@ with tabs[13]:
                 "ma50": st.column_config.NumberColumn("MM50", format="%.2f"),
                 "ma200": st.column_config.NumberColumn("MM200", format="%.2f"),
                 "c_rank": "Ranking /50", "c_trend": "Tendência /20", "c_month": "Mês /10", "c_compass": "Bússola /20"})
+
+
+# ------------------------------------------------------------------------------------------ ouro (pedido 2026-12-07)
+with tabs[14]:
+    from radar.trading import gold as _gd
+    st.subheader("🥇 Ouro — zonas de suporte + RSI 1h + ciclo + ADR (só long em tendência de ALTA)")
+    st.caption("Regra (eToro DEMO, GOLD): tendência diária em ALTA (fecho > MM50 e MM20 > MM50) · o preço toca uma zona de "
+               "suporte (fundo diário dos últimos 120 dias ou de 1h das últimas 300 barras, ± 0,25 ADR) e fecha acima · "
+               "RSI 1h ≤ 40 · ciclo (estocástico de 56 barras de 1h) ≤ 25. Stop 1 ADR abaixo; alvo na resistência "
+               "seguinte (≥ 0,3 ADR; senão +1 ADR); saída ao fim de 5 sessões. Sinal no GLD (sessão de NY), ordem no "
+               "GOLD com as mesmas distâncias em %. Risco 1% do capital por trade. Em BAIXA não há trades (nenhum short "
+               "passou no backtest). Fibonacci e liquidez são só para leitura — não entram na regra.")
+    if g_state.is_empty():
+        st.info("Ainda sem cálculo (corre 3 min depois de o radar arrancar e de hora a hora às :21 NY).")
+    else:
+        stt = {r["k"]: r for r in g_state.sort("ordem").iter_rows(named=True)}
+        sig = stt.get("SINAL", {})
+        c = st.columns(4)
+        c[0].metric("Tendência diária", (stt.get("Tendência diária", {}).get("v") or "?").split(" —")[0])
+        c[1].metric("RSI 1h", f"{(stt.get('RSI 1h', {}).get('n') or 0):.1f}", help="entra com ≤ 40")
+        c[2].metric("Ciclo", f"{(stt.get('Ciclo (estocástico 56 barras)', {}).get('n') or 0):.0f}", help="entra com ≤ 25")
+        c[3].metric("Sinal agora", "🟢 SIM" if sig.get("ok") else "⚪ não")
+        st.markdown("**Condições** (✅ cumprida · ❌ por cumprir · — informação)")
+        st.dataframe(g_state.sort("ordem").select(
+            pl.when(pl.col("ok").is_null()).then(pl.lit("—")).when(pl.col("ok")).then(pl.lit("✅"))
+            .otherwise(pl.lit("❌")).alias(" "),
+            pl.col("k").alias("Indicador"), pl.col("v").alias("Valor")), hide_index=True, use_container_width=True)
+        u = g_state["updated_at"].max()
+        if u is not None:
+            st.caption(f"Calculado às {u.astimezone():%d/%m %H:%M} (Lisboa). Barras da Massive com ~15 min de atraso.")
+
+    st.markdown("#### 📍 Posição do Ouro (estratégia)")
+    if g_trades.is_empty():
+        st.info("Ainda nenhum trade desta estratégia.")
+    else:
+        st.dataframe(g_trades.sort("signal_ts", descending=True).select(
+            "status", "signal_ts", "opened_at", "leverage", "amount", "exposure", "ref_price", "entry_fill", "stop_price",
+            "target_price", "stop_pct", "target_pct", "rsi", "cycle", "exit_date", "exit_price", "note"),
+            hide_index=True, use_container_width=True, column_config={
+                "signal_ts": st.column_config.DatetimeColumn("Sinal (NY)", format="DD/MM HH:mm"),
+                "opened_at": st.column_config.DatetimeColumn("Aberta", format="DD/MM HH:mm"),
+                "amount": st.column_config.NumberColumn("Margem $", format="%.0f"),
+                "exposure": st.column_config.NumberColumn("Exposição $", format="%.0f"), "leverage": "Alav.",
+                "ref_price": st.column_config.NumberColumn("Preço ref.", format="%.2f"),
+                "entry_fill": st.column_config.NumberColumn("Entrada", format="%.2f"),
+                "stop_price": st.column_config.NumberColumn("Stop", format="%.2f"),
+                "target_price": st.column_config.NumberColumn("Alvo", format="%.2f"),
+                "stop_pct": st.column_config.NumberColumn("Stop %", format="percent"),
+                "target_pct": st.column_config.NumberColumn("Alvo %", format="percent"),
+                "rsi": st.column_config.NumberColumn("RSI", format="%.0f"),
+                "cycle": st.column_config.NumberColumn("Ciclo", format="%.0f"),
+                "exit_price": st.column_config.NumberColumn("Saída", format="%.2f")})
+
+    st.markdown("#### 🕯 GOLD 1h (eToro) com zonas, alvos, stops, Fibonacci e liquidez")
+    if g_bars.is_empty():
+        st.info("Sem velas ainda.")
+    else:
+        bars = g_bars.sort("ts").to_pandas()
+        lo_, hi_ = float(bars["low"].min()), float(bars["high"].max())
+        pad = (hi_ - lo_) * 0.15
+        base = alt.Chart(bars).encode(x=alt.X("ts:T", title=None))
+        wick = base.mark_rule(color="#888").encode(y=alt.Y("low:Q", scale=alt.Scale(domain=[lo_ - pad, hi_ + pad]), title="GOLD"),
+                                                   y2="high:Q")
+        body = base.mark_bar(size=4).encode(y="open:Q", y2="close:Q", color=alt.condition(
+            "datum.close >= datum.open", alt.value("#1a9850"), alt.value("#d73027")))
+        layers = [wick, body]
+        show = st.multiselect("Níveis no gráfico", ["suporte", "resistência", "fibonacci", "liquidez", "referência", "trade"],
+                              default=["suporte", "resistência", "liquidez", "trade"], key="gold_lv")
+        lv = g_levels.filter(pl.col("ouro").is_not_null() & pl.col("ouro").is_between(lo_ - pad, hi_ + pad)
+                             & pl.col("tipo").is_in(show))
+        open_t = g_trades.filter(pl.col("status").is_in(["submitted", "open"])) if not g_trades.is_empty() else g_trades
+        if "trade" in show and not open_t.is_empty():
+            t = open_t.row(0, named=True)
+            extra = [("trade", "entrada", t["entry_fill"] or t["ref_price"]), ("trade", "stop", t["stop_price"]),
+                     ("trade", "alvo", t["target_price"])]
+            lv = pl.concat([lv.select("tipo", "nome", "ouro"),
+                            pl.DataFrame(extra, schema=["tipo", "nome", "ouro"], orient="row")], how="vertical_relaxed")
+        if not lv.is_empty():
+            cs = alt.Scale(domain=["suporte", "resistência", "fibonacci", "liquidez", "referência", "trade"],
+                           range=["#1a9850", "#d73027", "#e6a817", "#7b3294", "#8c8c8c", "#2166ac"])
+            rules = alt.Chart(lv.select("tipo", "nome", "ouro").to_pandas()).mark_rule(strokeDash=[4, 3]).encode(
+                y="ouro:Q", color=alt.Color("tipo:N", scale=cs, title=None), tooltip=["tipo", "nome", alt.Tooltip("ouro:Q", format=".2f")])
+            layers.append(rules)
+        st.altair_chart(alt.layer(*layers).properties(height=460), use_container_width=True)
+
+    st.markdown("#### 📏 Níveis (GLD e GOLD)")
+    if g_levels.is_empty():
+        st.info("Sem níveis ainda.")
+    else:
+        order = {"resistência": 0, "liquidez": 1, "fibonacci": 2, "referência": 3, "suporte": 4}
+        st.dataframe(g_levels.with_columns(o=pl.col("tipo").replace_strict(order, default=9))
+                     .sort("gld", descending=True).select("tipo", "nome", "ouro", "gld", "dist_pct", "dist_adr", "origem"),
+                     hide_index=True, use_container_width=True, height=520, column_config={
+                         "ouro": st.column_config.NumberColumn("GOLD", format="%.2f"),
+                         "gld": st.column_config.NumberColumn("GLD", format="%.2f"),
+                         "dist_pct": st.column_config.NumberColumn("Distância", format="percent"),
+                         "dist_adr": st.column_config.NumberColumn("Distância (ADR)", format="%.2f")})
+        st.caption("Suporte/resistência = fundos/topos confirmados (diário 3/3 e 1h 5/5) até 4 ADR do preço. Liquidez = "
+                   "≥ 2 topos ou fundos iguais (± 0,15 ADR): é aí que se acumulam stops. Fibonacci do maior movimento das "
+                   "últimas 60 sessões. GOLD = GLD × relação GOLD/GLD da mesma hora.")
+
+    st.markdown("#### 🧪 Backtest da regra (GLD 1h, dez/2021–dez/2026)")
+    st.dataframe(pl.DataFrame(_gd.BACKTEST), hide_index=True, use_container_width=True, column_config={
+        "acerto": st.column_config.NumberColumn("Acerto", format="percent"),
+        "média_trade": st.column_config.NumberColumn("Média por trade", format="percent"),
+        "drawdown": st.column_config.NumberColumn("Drawdown", format="percent")})
+    st.caption("Escolhida entre 3 600 combinações com 2022–2024 e medida em 2025–2026. Ganhos pequenos e frequentes (alvo "
+               "na resistência seguinte, stop 1 ADR): ≈ +0,2R por trade, ~16 trades por ano. Em 2023 acertou só 61%. "
+               "O backtest só via a sessão de NY; o GOLD negoceia ~23 h, por isso o stop pode ser tocado de noite — risco "
+               "que o backtest não mediu. Conta virtual — não é aconselhamento.")

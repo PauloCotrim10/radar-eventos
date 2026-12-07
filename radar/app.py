@@ -638,6 +638,41 @@ class Radar:
             log.error("mom_failed", step=step, error=str(exc)[:300])
             self._trading_error(f"mom:{step}", exc)
 
+    def gold_cfg(self) -> dict:
+        return self.s.get("gold_zones", {}) or {}
+
+    def gold_step(self, step: str) -> dict | None:
+        """Ouro: zonas de suporte + RSI 1h + ciclo + ADR, só long em ALTA (pedido 2026-12-07). check / manage / refresh."""
+        if not self.gold_cfg().get("enabled"):
+            return None
+        if step == "check" and not self._entries_ok("ouro"):
+            return None
+        from datetime import date as _date, timedelta as _td
+
+        from radar.sources.massive import MassiveSource
+        from radar.trading import gold as gd
+        from radar.trading.rsi_long import fetch_hourly
+        try:
+            gd.RISK_PCT = float(self.gold_cfg().get("risk_pct", gd.RISK_PCT))
+            c = self._rsi_client()
+            today = _date.today()
+            m = MassiveSource(self.s.secrets.massive_api_key)
+            hourly = lambda t: fetch_hourly(m, t, today - _td(days=gd.HISTORY_DAYS), today)  # noqa: E731
+            if step == "check":
+                res = gd.check(self.store, c, hourly, notify=self.send_system)
+            elif step == "manage":
+                res = gd.manage(self.store, c, notify=self.send_system)
+            else:
+                res = gd.refresh(self.store, hourly, c)
+            self.store.record_health(f"gold:{step}", ok=True)
+            return res
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"gold:{step}", ok=False, error=str(exc))
+            log.error("gold_failed", step=step, error=str(exc)[:300])
+            if step != "refresh":
+                self._trading_error(f"gold:{step}", exc)
+            return None
+
     def pipeline_step(self) -> dict:
         """Tickers na calha da fase 0b (Divergência RSI 1h + Momentum ações) com convicção 0–100 → dashboard."""
         from datetime import date as _date, timedelta as _td

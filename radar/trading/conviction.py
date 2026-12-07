@@ -30,11 +30,13 @@ from radar.trading import diag
 
 LABEL = "Gestão de posições (DEMO)"
 STOP_PCT = {"RSI semanal": 0.10, "Tendência": 0.10, "Tendência 24/7": 0.10, "Consolidação + ORB": 0.10,
-            "Short de gaps": 0.15, "Divergência RSI 1h": 0.015, "Momentum ações": 0.50}
+            "Short de gaps": 0.15, "Divergência RSI 1h": 0.015, "Momentum ações": 0.50,
+            "Ouro zonas": 0.02}
 DEFAULT_STOP = 0.10
 # Estratégias fora do break-even, do trailing de lucro e do aperto de stop (config positions_review.exempt).
 # 2026-12-03: o Momentum mantém posições um mês e o backtest não tinha stop — um trailing de 1,5–3% desfazia-o.
-EXEMPT: set[str] = {"Momentum ações"}
+# 2026-12-07: o Ouro zonas tem stop de 1 ADR e alvo na resistência testados no backtest — sem gestão extra.
+EXEMPT: set[str] = {"Momentum ações", "Ouro zonas"}
 TARGET_R = 3.0
 
 SCHEMA_SQL = """
@@ -66,6 +68,8 @@ _SOURCES = [
                    "NULL::DOUBLE AS prev_close FROM div_trades WHERE position_id IS NOT NULL"),
     ("mom_trades", "SELECT position_id, ticker, 'Momentum ações' AS strategy, 'long' AS direction, "
                    "NULL::DOUBLE AS prev_close FROM mom_trades WHERE position_id IS NOT NULL"),
+    ("gold_trades", "SELECT position_id, 'GOLD' AS ticker, 'Ouro zonas' AS strategy, 'long' AS direction, "
+                    "NULL::DOUBLE AS prev_close FROM gold_trades WHERE position_id IS NOT NULL"),
 ]
 
 

@@ -263,7 +263,8 @@ def export_dashboard(radar, out_dir=None, now: datetime | None = None) -> dict:
     }
     for name in ("shadow_trades", "shadow_curve", "shadow_intents", "consol_armed", "consol_trades",
                  "rsi_armed", "rsi_trades", "trend_state", "tf_armed", "tf_trades", "strategy_rank",
-                 "strategy_checks", "position_review", "position_closes", "pipe_div", "pipe_mom", "pipe_compass"):   # modo shadow (tabelas criadas no 1.º run)
+                 "strategy_checks", "position_review", "position_closes", "pipe_div", "pipe_mom", "pipe_compass",
+                 "gold_state", "gold_levels", "gold_bars", "gold_trades"):   # modo shadow (tabelas criadas no 1.º run)
         try:
             tables[name] = st.query(f"SELECT * FROM {name}")
         except Exception:  # noqa: BLE001

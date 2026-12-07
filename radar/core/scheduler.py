@@ -141,6 +141,18 @@ def build_scheduler(radar) -> BlockingScheduler:
                       args=["rebalance"], id="mom:rebalance", misfire_grace_time=3600)
         sched.add_job(radar.mom_step, CronTrigger(day_of_week="mon-fri", hour="10-16", minute=27, timezone=ny),
                       args=["reconcile"], id="mom:reconcile", misfire_grace_time=600)
+    if radar.gold_cfg().get("enabled"):   # ouro: zonas + RSI 1h + ciclo + ADR, só long em ALTA (pedido 2026-12-07)
+        from radar.trading.gold import CHECK_TIMES as GOLD_TIMES
+        ny = "America/New_York"
+        for tm in GOLD_TIMES:    # 9:35 (última barra de ontem) e depois de cada barra de 1h (+15 min de atraso da Massive)
+            sched.add_job(radar.gold_step, CronTrigger(day_of_week="mon-fri", hour=tm.hour, minute=tm.minute, timezone=ny),
+                          args=["check"], id=f"gold:check_{tm.hour:02d}{tm.minute:02d}", misfire_grace_time=600)
+        sched.add_job(radar.gold_step, CronTrigger(day_of_week="mon-fri", minute="*/5"), args=["manage"],
+                      id="gold:manage", misfire_grace_time=240)       # alvo (o ouro negoceia ~23 h), 5 sessões, reconciliação
+        sched.add_job(radar.gold_step, CronTrigger(day_of_week="mon-fri", hour="9-16", minute=21, timezone=ny),
+                      args=["refresh"], id="gold:refresh", misfire_grace_time=1800)   # separador 🥇 Ouro
+        sched.add_job(radar.gold_step, args=["refresh"], id="gold:startup",
+                      next_run_time=datetime.now(sched.timezone) + timedelta(minutes=3))
     if radar.div_cfg().get("enabled") or radar.mom_cfg().get("enabled"):   # separador "na calha" (2026-12-03)
         sched.add_job(radar.pipeline_step, CronTrigger(day_of_week="mon-fri", hour="9-16", minute=20,
                                                        timezone="America/New_York"),

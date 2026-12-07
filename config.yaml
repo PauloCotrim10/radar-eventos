@@ -299,7 +299,7 @@ positions_review:                    # revisão diária das posições abertas c
   auto_close: false                  # fecho automático DESLIGADO (decisão 2026-12-02); true = fecha após confirm_days
   confirm_days: 2                    # (só com auto_close) dias fracos seguidos para fechar
   min_age_days: 3                    # (só com auto_close) nunca fecha posições com menos de 3 dias
-  exempt: ["Momentum ações"]         # 2026-12-03: fora do break-even, trailing e aperto de stop (detenção mensal; o backtest não tinha stop)
+  exempt: ["Momentum ações", "Ouro zonas"]   # 2026-12-07: + Ouro (stop/alvo do backtest). 2026-12-03: fora do break-even, trailing e aperto de stop (detenção mensal; o backtest não tinha stop)
 
 consol_orb:                          # consolidação contraída → direção pelo ORB → CFD 2x com stop MÓVEL 10% (eToro DEMO)
   enabled: true                      # decisão do utilizador 2026-11-29 (casos como DV e BOW) — radar/trading/consol_orb.py
@@ -342,6 +342,12 @@ momentum_stocks:                     # FASE 0b (aprovada 2026-12-03) — radar/t
   enabled: true                      # top 20 por momentum 12-1 meses; abre/rebalanceia (21 sessões) só com o SPY em ALTA (R2: > MM200 e MM50 > MM200)
   capital_pct: 0.50                  # metade do capital, 1/20 por ação, 1× (sem alavancagem); LATERAL mantém; BAIXA fecha tudo
   top_n: 20                          # backtest OOS ~50%/ano com drawdown −46% (Monte Carlo até −69%): parte de ALTO risco
+                                     # ATENÇÃO (2026-12-03): esses ~50% tinham viés (universo escolhido com dados futuros);
+                                     # com as regras ao vivo o backtest dá ~−3%/ano. Utilizador: "Mantém em paper".
+
+gold_zones:                          # OURO (pedido do utilizador 2026-12-07) — radar/trading/gold.py — eToro DEMO, GOLD
+  enabled: true                      # só LONG em tendência de ALTA: toca suporte + RSI 1h ≤ 40 + ciclo ≤ 25; stop 1 ADR; alvo = resistência seguinte
+  risk_pct: 0.01                     # risco por trade = 1% do capital; backtest 78% de acerto (OOS 76%), ~16 trades/ano, +0,2R por trade
 
 risk_guard:                          # DISJUNTORES (prompt #2 secção 4, 2026-12-03) — radar/trading/risk_guard.py — todas as estratégias DEMO
   enabled: true                      # verificado de 15 em 15 min; só bloqueia ENTRADAS (stops/alvos/reconciliações continuam)
