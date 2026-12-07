@@ -44,6 +44,7 @@ def test_analyze_uptrend_fields_and_signal_logic():
     assert a["adr"] > 0 and 0 <= a["cycle"] <= 100 and 0 <= a["rsi"] <= 100
     assert a["stop"] < a["close"] < a["target"]
     assert a["signal"] == all(a["conds"].values())
+    assert a["lev_plan"] in (5, 10, 20) and a["certainty"] == gd.certainty(a["target_adr"])[0]
     assert a["cycle"] <= 25 and a["rsi"] <= 40                  # recuo forte até ao fundo
 
 
@@ -53,10 +54,22 @@ def test_downtrend_never_signals():
     assert a["trend"] == "BAIXA" and not a["signal"]
 
 
-def test_size_risk_and_margin_cap():
-    m, lv, ex = gd.size(100_000, 50_000, 0.02, [1, 2, 5, 10])
-    assert abs(ex - 50_000) < 1 and lv == 2 and m <= 25_000      # 1% de risco / 2% de stop = 50k de exposição
-    assert gd.size(100_000, 50_000, 0.02, []) == (0.0, 0, 0.0)
+def test_size_fixed_margin_leverage_sets_risk():
+    levs = [1, 2, 5, 10, 20, 30, 50, 100]
+    m10, l10, e10 = gd.size(100_000, 50_000, 0.02, 10, levs)
+    assert l10 == 10 and abs(m10 - 5_000) < 1 and abs(e10 * 0.02 - 1_000) < 1      # base: 1% de risco
+    m20, l20, e20 = gd.size(100_000, 50_000, 0.02, 20, levs)
+    assert l20 == 20 and m20 == m10 and abs(e20 * 0.02 - 2_000) < 1                 # 20x: mesma margem, 2%
+    m5, l5, e5 = gd.size(100_000, 50_000, 0.02, 5, levs)
+    assert l5 == 5 and abs(e5 * 0.02 - 500) < 1
+    assert gd.size(100_000, 50_000, 0.02, 20, [1, 2, 10])[1] == 10                   # sem 20x → maior abaixo
+    assert gd.size(100_000, 50_000, 0.02, 10, [1, 2]) == (0.0, 0, 0.0)               # nunca abaixo de 5x
+
+
+def test_certainty_tiers():
+    assert gd.certainty(0.3) == (0.85, 20)
+    assert gd.certainty(0.7) == (0.75, 10)
+    assert gd.certainty(1.5) == (0.70, 5)
 
 
 def test_fib_and_liquidity():

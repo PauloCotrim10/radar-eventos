@@ -347,7 +347,8 @@ momentum_stocks:                     # FASE 0b (aprovada 2026-12-03) — radar/t
 
 gold_zones:                          # OURO (pedido do utilizador 2026-12-07) — radar/trading/gold.py — eToro DEMO, GOLD
   enabled: true                      # só LONG em tendência de ALTA: toca suporte + RSI 1h ≤ 40 + ciclo ≤ 25; stop 1 ADR; alvo = resistência seguinte
-  risk_pct: 0.01                     # risco por trade = 1% do capital; backtest 78% de acerto (OOS 76%), ~16 trades/ano, +0,2R por trade
+  risk_pct: 0.01                     # risco no stop a 10x (base); backtest 78% de acerto (OOS 76%), ~16 trades/ano, +0,2R por trade
+                                     # 2026-12-07: alavancagem 5x/10x/20x pela certeza (alvo ≥1 / 0,5–1 / <0,5 ADR) → risco 0,5/1/2%
 
 risk_guard:                          # DISJUNTORES (prompt #2 secção 4, 2026-12-03) — radar/trading/risk_guard.py — todas as estratégias DEMO
   enabled: true                      # verificado de 15 em 15 min; só bloqueia ENTRADAS (stops/alvos/reconciliações continuam)

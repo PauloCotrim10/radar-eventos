@@ -562,7 +562,8 @@ with tabs[14]:
                "suporte (fundo diário dos últimos 120 dias ou de 1h das últimas 300 barras, ± 0,25 ADR) e fecha acima · "
                "RSI 1h ≤ 40 · ciclo (estocástico de 56 barras de 1h) ≤ 25. Stop 1 ADR abaixo; alvo na resistência "
                "seguinte (≥ 0,3 ADR; senão +1 ADR); saída ao fim de 5 sessões. Sinal no GLD (sessão de NY), ordem no "
-               "GOLD com as mesmas distâncias em %. Risco 1% do capital por trade. Em BAIXA não há trades (nenhum short "
+               "GOLD com as mesmas distâncias em %. Alavancagem pela certeza histórica (distância ao alvo): alvo "
+               "< 0,5 ADR → 85% → 20x (risco 2%); 0,5–1 ADR → 75% → 10x (1%); ≥ 1 ADR → 70% → 5x (0,5%). Em BAIXA não há trades (nenhum short "
                "passou no backtest). Fibonacci e liquidez são só para leitura — não entram na regra.")
     if g_state.is_empty():
         st.info("Ainda sem cálculo (corre 3 min depois de o radar arrancar e de hora a hora às :21 NY).")
@@ -589,7 +590,7 @@ with tabs[14]:
     else:
         st.dataframe(g_trades.sort("signal_ts", descending=True).select(
             "status", "signal_ts", "opened_at", "leverage", "amount", "exposure", "ref_price", "entry_fill", "stop_price",
-            "target_price", "stop_pct", "target_pct", "rsi", "cycle", "exit_date", "exit_price", "note"),
+            "target_price", "stop_pct", "target_pct", "certainty", "rsi", "cycle", "exit_date", "exit_price", "note"),
             hide_index=True, use_container_width=True, column_config={
                 "signal_ts": st.column_config.DatetimeColumn("Sinal (NY)", format="DD/MM HH:mm"),
                 "opened_at": st.column_config.DatetimeColumn("Aberta", format="DD/MM HH:mm"),
@@ -603,6 +604,7 @@ with tabs[14]:
                 "target_pct": st.column_config.NumberColumn("Alvo %", format="percent"),
                 "rsi": st.column_config.NumberColumn("RSI", format="%.0f"),
                 "cycle": st.column_config.NumberColumn("Ciclo", format="%.0f"),
+                "certainty": st.column_config.NumberColumn("Certeza", format="percent"),
                 "exit_price": st.column_config.NumberColumn("Saída", format="%.2f")})
 
     st.markdown("#### 🕯 GOLD 1h (eToro) com zonas, alvos, stops, Fibonacci e liquidez")

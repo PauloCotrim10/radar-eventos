@@ -21,7 +21,16 @@ REGRA (barra de 1h da sessão de NY já fechada; entrada a mercado logo a seguir
 5. ADR = amplitude diária média de 14 dias. Stop = 1 ADR abaixo da entrada. Alvo = a resistência seguinte (pivot de
    topo) pelo menos 0,3 ADR acima; sem resistência → +1 ADR. Saída por tempo: 35 barras de 1h (5 sessões).
 Sinal calculado no GLD (dados da Massive, como no backtest) e executado no GOLD da eToro com as mesmas distâncias em %.
-Risco por trade 1% do capital; margem ≤ 25% do capital; alavancagem a menor que caiba. Uma posição de cada vez.
+Uma posição de cada vez.
+
+ALAVANCAGEM (pedido do utilizador 2026-12-07: "5x como mínimo, 10x base e 20x se tiveres mais de 80% de certeza"):
+a margem é fixa — a de 10x com perda no stop = 1% do capital (margem = 1% / (10 × stop%)) — e a alavancagem muda a
+exposição: 5x → risco 0,5%, 10x → 1%, 20x → 2% do capital. A "certeza" é o acerto histórico do grupo do sinal, pela
+única característica que previu o acerto antes E depois de 2025 — a distância ao alvo:
+  alvo < 0,5 ADR → 85% (39 trades; 83% em 2022–24, 88% em 2025–26) → 20x
+  alvo 0,5–1 ADR → 75% (20 trades) → 10x
+  alvo ≥ 1 ADR   → 70% (20 trades; 70% nos dois períodos) → 5x
+No backtest: +4,9%/ano com drawdown −3,8% (10x fixo: +4,5%/ano, −3,5%); o pior trade passa de −1,1% para −2,1%.
 """
 
 from __future__ import annotations
@@ -49,8 +58,10 @@ RSI_N, RSI_MAX, STO_N, STO_MAX = 14, 40.0, 56, 25.0
 ADR_N, ZONE_W, STOP_ADR, MIN_TGT_ADR, FALLBACK_TGT_ADR = 14, 0.25, 1.0, 0.3, 1.0
 DPIV_K, DPIV_DAYS, HPIV_K, HPIV_BARS = 3, 120, 5, 300
 MAX_SESSIONS = 5                                   # 35 barras de 1h da sessão
-RISK_PCT, MAX_MARGIN_PCT = 0.01, 0.25
-LEVERAGES = (1, 2, 5, 10)
+RISK_PCT, MAX_MARGIN_PCT = 0.01, 0.25            # RISK_PCT = risco no stop a 10x (base)
+BASE_LEV = 10
+# (alvo em ADR abaixo de …, certeza histórica, alavancagem)
+LEV_TIERS = [(0.5, 0.85, 20), (1.0, 0.75, 10), (float("inf"), 0.70, 5)]
 DATA_DELAY = timedelta(minutes=16)
 SESSION_HOURS = range(9, 16)
 CHECK_TIMES = [time(9, 35)] + [time(h, 17) for h in range(10, 16)]
@@ -70,7 +81,7 @@ SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS gold_trades (
     trade_id VARCHAR PRIMARY KEY, signal_ts TIMESTAMPTZ, status VARCHAR, instrument_id BIGINT, amount DOUBLE,
     leverage INTEGER, exposure DOUBLE, ref_price DOUBLE, stop_price DOUBLE, target_price DOUBLE, stop_pct DOUBLE,
-    target_pct DOUBLE, rsi DOUBLE, cycle DOUBLE, adr_pct DOUBLE, zone_gld DOUBLE, entry_order_id VARCHAR,
+    target_pct DOUBLE, certainty DOUBLE, rsi DOUBLE, cycle DOUBLE, adr_pct DOUBLE, zone_gld DOUBLE, entry_order_id VARCHAR,
     position_id VARCHAR, entry_fill DOUBLE, opened_at TIMESTAMPTZ, exit_date DATE, exit_price DOUBLE, note VARCHAR,
     updated_at TIMESTAMPTZ
 );
@@ -91,6 +102,7 @@ def ensure(store) -> None:
     for stmt in SCHEMA_SQL.split(";"):
         if stmt.strip():
             store.execute(stmt)
+    store.execute("ALTER TABLE gold_trades ADD COLUMN IF NOT EXISTS certainty DOUBLE")   # 2026-12-07 (alavancagem)
 
 
 def _upd(store, tid: str, **kw) -> None:
@@ -165,7 +177,9 @@ def analyze(bars: pl.DataFrame) -> dict | None:
             "last_daily_close": float(dc[k]), "adr": adr, "adr_pct": adr / C[b], "adr_used": used,
             "rsi": float(r[b]), "cycle": sto, "zone": max(touched) if touched else None,
             "supports": sup, "resistances": res, "target": float(target),
-            "target_is_level": bool(above), "stop": float(C[b] - STOP_ADR * adr), "conds": conds,
+            "target_is_level": bool(above), "target_adr": float((target - C[b]) / adr),
+            "certainty": certainty(float((target - C[b]) / adr))[0], "lev_plan": certainty(float((target - C[b]) / adr))[1],
+            "stop": float(C[b] - STOP_ADR * adr), "conds": conds,
             "signal": all(conds.values()), "daily": dd, "bars": bars}
 
 
@@ -200,22 +214,25 @@ def liquidity(levels: list[tuple], adr: float, tol: float = 0.15) -> list[tuple[
     return out
 
 
-def size(eq: float, cash: float, stop_pct: float, levs: list[int]) -> tuple[float, int, float]:
-    """(margem, alavancagem, exposição): perda no stop = RISK_PCT × capital; margem ≤ 25% do capital."""
+def certainty(target_adr: float) -> tuple[float, int]:
+    """(acerto histórico do grupo, alavancagem) pela distância ao alvo em ADR."""
+    for lim, p, lev in LEV_TIERS:
+        if target_adr < lim:
+            return p, lev
+    return LEV_TIERS[-1][1], LEV_TIERS[-1][2]
+
+
+def size(eq: float, cash: float, stop_pct: float, want_lev: int, levs: list[int]) -> tuple[float, int, float]:
+    """(margem, alavancagem, exposição). Margem fixa = a de 10x com risco RISK_PCT; a alavancagem escolhida
+    (5/10/20x) muda a exposição. Se a eToro não tiver essa alavancagem usa a maior permitida abaixo dela (mín. 5x)."""
     if stop_pct <= 0 or eq <= 0:
         return 0.0, 0, 0.0
-    expo = RISK_PCT * eq / stop_pct
-    room = min(cash, MAX_MARGIN_PCT * eq)
-    levs = sorted(lv for lv in levs if lv in LEVERAGES)
-    if not levs or room <= 0:
+    ok = [lv for lv in levs if 5 <= lv <= want_lev]
+    if not ok:
         return 0.0, 0, 0.0
-    for lv in levs:
-        if expo / lv <= room:
-            m = round(expo / lv, 2)
-            return (m, lv, m * lv) if m >= MIN_ORDER else (0.0, 0, 0.0)
-    lv = levs[-1]
-    m = round(room, 2)
-    return (m, lv, m * lv) if m >= MIN_ORDER else (0.0, 0, 0.0)
+    lev = max(ok)
+    m = round(min(RISK_PCT * eq / (BASE_LEV * stop_pct), cash, MAX_MARGIN_PCT * eq), 2)
+    return (m, lev, m * lev) if m >= MIN_ORDER else (0.0, 0, 0.0)
 
 
 def sessions_between(d0: date, d1: date) -> int:
@@ -262,10 +279,10 @@ def check(store, client, hourly_fn, now: datetime | None = None, notify=None) ->
     target_pct = a["target"] / a["close"] - 1
     stop, target = round(px * (1 - stop_pct), 2), round(px * (1 + target_pct), 2)
     eq, cash = account(client)
-    margin, lev, expo = size(eq, cash, stop_pct, _levs(client))
+    margin, lev, expo = size(eq, cash, stop_pct, a["lev_plan"], _levs(client))
     row = {"trade_id": tid, "signal_ts": a["bar_ts"], "instrument_id": iid, "ref_price": px, "stop_price": stop,
            "target_price": target, "stop_pct": stop_pct, "target_pct": target_pct, "rsi": a["rsi"], "cycle": a["cycle"],
-           "adr_pct": a["adr_pct"], "zone_gld": a["zone"], "updated_at": datetime.now(timezone.utc)}
+           "adr_pct": a["adr_pct"], "zone_gld": a["zone"], "certainty": a["certainty"], "updated_at": datetime.now(timezone.utc)}
     if not margin:
         store.upsert_df("gold_trades", pl.DataFrame([row | {"status": "skipped", "note": "sem caixa / sem CFD long"}]))
         diag.log_check(store, "ouro", TRADE_SYMBOL, "bloqueada", f"{why}; sem caixa ou sem CFD long na eToro")
@@ -286,7 +303,8 @@ def check(store, client, hourly_fn, now: datetime | None = None, notify=None) ->
     if notify:
         notify(f"🥇 <b>{LABEL}</b> — LONG GOLD ({STRATEGY}: {why}), {lev}x: margem ${margin:,.0f} (exposição ${expo:,.0f}) "
                f"@ ~{px:.2f}, stop {stop:.2f} (−{stop_pct:.2%}), alvo {target:.2f} (+{target_pct:.2%}), "
-               f"saída ao fim de {MAX_SESSIONS} sessões. Risco ≈ {RISK_PCT:.0%} do capital.")
+               f"saída ao fim de {MAX_SESSIONS} sessões. Certeza histórica {a['certainty']:.0%} → {lev}x; "
+               f"risco ≈ {expo * stop_pct / eq:.1%} do capital.")
     return {"amount": margin, "lev": lev, "ref_price": px, "stop": stop, "target": target}
 
 
@@ -389,6 +407,8 @@ def refresh(store, hourly_fn, client=None, now: datetime | None = None) -> dict:
           ("Se entrasse agora: alvo", f"{a['target']:.2f} GLD" + (f" / {g(a['target']):.2f} GOLD" if ratio else "")
            + f" (+{a['target'] / px - 1:.2%}, " + ("resistência seguinte)" if a["target_is_level"] else "+1 ADR, sem resistência)"),
            a["target"], None),
+          ("Certeza estimada → alavancagem", f"{a['certainty']:.0%} (alvo a {a['target_adr']:.2f} ADR) → {a['lev_plan']}x"
+           + f" (risco ≈ {RISK_PCT * a['lev_plan'] / BASE_LEV:.1%} do capital)", a["certainty"], None),
           ("Relação GOLD/GLD", f"{ratio:.3f}" if ratio else "?", ratio, None)]
     ts = datetime.now(timezone.utc)
     store.execute("DELETE FROM gold_state")
