@@ -8,6 +8,9 @@
 - Kill switch manual: ficheiro KILL_SWITCH na pasta de dados (`python -m radar killswitch on|off|status`) →
   nenhuma entrada nova; com `--close-all` também fecha tudo. Funciona com a tarefa a correr (não usa a base).
 Os fechos por stop/alvo/tempo e as reconciliações continuam sempre — só as ENTRADAS são bloqueadas.
+2026-12-07 (decisão do utilizador: "Ouro fora dos disjuntores"): o resultado das posições do Ouro zonas (exposição 5×
+o capital) é retirado do capital medido aqui (`excluded_pnl`) e essas posições nunca entram no corte a metade
+(`exclude_ids`); o Ouro também não é parado pelos disjuntores — só pelo kill switch.
 """
 
 from __future__ import annotations
@@ -126,14 +129,19 @@ def to_cut(positions: list[dict]) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------ passo (a cada 15 min)
-def step(store, client, data_dir: Path, cfg: dict | None = None, now: datetime | None = None, notify=None) -> Status:
+def step(store, client, data_dir: Path, cfg: dict | None = None, now: datetime | None = None, notify=None,
+         excluded_pnl=None, exclude_ids: set[str] | None = None) -> Status:
+    """excluded_pnl(positions) → resultado acumulado (realizado + aberto) das estratégias fora dos disjuntores."""
     now = now or datetime.now(timezone.utc)
     c = {**DEFAULTS, **(cfg or {})}
     ensure(store)
     p = client.portfolio()
-    pos = p.get("positions") or []
+    allpos = p.get("positions") or []
     cash = float(p.get("credit") or 0)
-    eq = cash + sum(float(x.get("amount") or 0) for x in pos) + float(p.get("unrealizedPnL") or 0)
+    eq = cash + sum(float(x.get("amount") or 0) for x in allpos) + float(p.get("unrealizedPnL") or 0)
+    if excluded_pnl is not None:
+        eq -= float(excluded_pnl(allpos) or 0)          # capital medido SEM o Ouro
+    pos = [x for x in allpos if str(x.get("positionID")) not in (exclude_ids or set())]
     store.execute("INSERT INTO equity_log VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", [now, eq, cash, len(pos)])
     start = datetime.combine(date.fromisoformat(str(c["start"])), datetime.min.time(), timezone.utc)
     hist = store.query("SELECT ts, equity FROM equity_log WHERE ts >= ? ORDER BY ts", [start])
@@ -144,7 +152,7 @@ def step(store, client, data_dir: Path, cfg: dict | None = None, now: datetime |
         st = Status(False, f"KILL SWITCH ligado ({kill})", st.dd, st.day, st.week)
         if "close_all" in kill and _get(store, "kill_closed") != kill:
             n = 0
-            for x in pos:
+            for x in allpos:                            # o kill switch fecha TUDO, Ouro incluído
                 try:
                     client.close_position(int(x["positionID"]), int(x["instrumentID"]))
                     n += 1
@@ -152,7 +160,7 @@ def step(store, client, data_dir: Path, cfg: dict | None = None, now: datetime |
                     log.warning("kill_close_failed", pid=x.get("positionID"), error=str(exc)[:150])
             _set(store, "kill_closed", kill)
             if notify:
-                notify(f"🛑 <b>{LABEL}</b> — KILL SWITCH com fecho total: {n} de {len(pos)} posições fechadas.")
+                notify(f"🛑 <b>{LABEL}</b> — KILL SWITCH com fecho total: {n} de {len(allpos)} posições fechadas.")
     new = "kill" if kill else ("cut" if st.cut else ("dd" if "drawdown" in st.why and not st.allow else
                                                      ("pause" if not st.allow else "ok")))
     if st.cut and _get(store, "cut_done") != "1" and not kill:

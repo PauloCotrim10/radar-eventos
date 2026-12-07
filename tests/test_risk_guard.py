@@ -63,6 +63,26 @@ def test_step_and_kill_switch(tmp_path):
     assert rg.kill_off(tmp_path) and rg.kill_status(tmp_path) is None
 
 
+class FakeGold(Fake):
+    def portfolio(self):
+        return {"credit": self.credit, "positions": self.pos,
+                "unrealizedPnL": sum(float(x["unrealizedPnL"]["pnL"]) for x in self.pos)}
+
+
+def test_gold_excluded_from_breakers(tmp_path):
+    """2026-12-07: "Ouro fora dos disjuntores" — a perda do Ouro não conta e a posição do Ouro nunca é cortada."""
+    st, c = Store(":memory:"), FakeGold(65_000)
+    c.pos = [{"positionID": 1, "instrumentID": 5, "amount": 10_000, "unrealizedPnL": {"pnL": 0}},
+             {"positionID": 9, "instrumentID": 18, "amount": 25_000, "unrealizedPnL": {"pnL": 0}}]   # capital 100k
+    gold = lambda pos: sum(float(x["unrealizedPnL"]["pnL"]) for x in pos if x["positionID"] == 9)  # noqa: E731
+    rg.step(st, c, tmp_path, {"start": "2026-12-01"}, now=NOW - timedelta(days=2), excluded_pnl=gold, exclude_ids={"9"})
+    c.pos[1]["unrealizedPnL"]["pnL"] = -20_000                                   # o Ouro perde 20k (−20%)
+    s = rg.step(st, c, tmp_path, {"start": "2026-12-01"}, now=NOW, excluded_pnl=gold, exclude_ids={"9"})
+    assert s.allow and abs(s.dd) < 1e-9 and c.closed == []                     # sem o Ouro nada mudou
+    s = rg.step(st, c, tmp_path, {"start": "2026-12-01"}, now=NOW + timedelta(minutes=15))
+    assert not s.allow and s.cut and 9 in c.closed                             # sem exclusão cortaria o Ouro
+
+
 def test_demo_report_gate_and_results(tmp_path):
     from datetime import date
 

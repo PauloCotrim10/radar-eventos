@@ -562,8 +562,9 @@ with tabs[14]:
                "suporte (fundo diário dos últimos 120 dias ou de 1h das últimas 300 barras, ± 0,25 ADR) e fecha acima · "
                "RSI 1h ≤ 40 · ciclo (estocástico de 56 barras de 1h) ≤ 25. Stop 1 ADR abaixo; alvo na resistência "
                "seguinte (≥ 0,3 ADR; senão +1 ADR); saída ao fim de 5 sessões. Sinal no GLD (sessão de NY), ordem no "
-               "GOLD com as mesmas distâncias em %. Alavancagem pela certeza histórica (distância ao alvo): alvo "
-               "< 0,5 ADR → 85% → 20x (risco 2%); 0,5–1 ADR → 75% → 10x (1%); ≥ 1 ADR → 70% → 5x (0,5%). Em BAIXA não há trades (nenhum short "
+               "GOLD com as mesmas distâncias em %. Exposição = 5 × o capital em cada trade (backtest: +27%/ano, "
+               "queda máx. −18%). Alavancagem pela certeza histórica (distância ao alvo): alvo < 0,5 ADR → 85% → 20x "
+               "(margem 25% do capital); 0,5–1 ADR → 75% → 10x (50%); ≥ 1 ADR → 70% → 5x (100%). Em BAIXA não há trades (nenhum short "
                "passou no backtest). Fibonacci e liquidez são só para leitura — não entram na regra.")
     if g_state.is_empty():
         st.info("Ainda sem cálculo (corre 3 min depois de o radar arrancar e de hora a hora às :21 NY).")

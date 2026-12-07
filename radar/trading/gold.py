@@ -23,14 +23,16 @@ REGRA (barra de 1h da sessão de NY já fechada; entrada a mercado logo a seguir
 Sinal calculado no GLD (dados da Massive, como no backtest) e executado no GOLD da eToro com as mesmas distâncias em %.
 Uma posição de cada vez.
 
-ALAVANCAGEM (pedido do utilizador 2026-12-07: "5x como mínimo, 10x base e 20x se tiveres mais de 80% de certeza"):
-a margem é fixa — a de 10x com perda no stop = 1% do capital (margem = 1% / (10 × stop%)) — e a alavancagem muda a
-exposição: 5x → risco 0,5%, 10x → 1%, 20x → 2% do capital. A "certeza" é o acerto histórico do grupo do sinal, pela
+TAMANHO (decisão do utilizador 2026-12-07: "avança com o ouro a 5x o capital"): exposição = 5 × o capital em cada
+trade. No backtest (79 trades): +27%/ano, drawdown −18%, pior trade −11% do capital; Monte Carlo: drawdown p95 −34%.
+Com o ADR atual (~1,7%) um stop custa ≈ 8–9% do capital — mais do que a média do backtest (stop médio 1,15%).
+ALAVANCAGEM ("5x como mínimo, 10x base e 20x se tiveres mais de 80% de certeza"): com a exposição fixa, a alavancagem
+decide a margem (5x → 100% do capital, 10x → 50%, 20x → 25%). A "certeza" é o acerto histórico do grupo do sinal, pela
 única característica que previu o acerto antes E depois de 2025 — a distância ao alvo:
   alvo < 0,5 ADR → 85% (39 trades; 83% em 2022–24, 88% em 2025–26) → 20x
   alvo 0,5–1 ADR → 75% (20 trades) → 10x
   alvo ≥ 1 ADR   → 70% (20 trades; 70% nos dois períodos) → 5x
-No backtest: +4,9%/ano com drawdown −3,8% (10x fixo: +4,5%/ano, −3,5%); o pior trade passa de −1,1% para −2,1%.
+Se a caixa não chegar para a margem, sobe a alavancagem (até 20x); se nem a 20x chegar, reduz a exposição.
 """
 
 from __future__ import annotations
@@ -58,8 +60,8 @@ RSI_N, RSI_MAX, STO_N, STO_MAX = 14, 40.0, 56, 25.0
 ADR_N, ZONE_W, STOP_ADR, MIN_TGT_ADR, FALLBACK_TGT_ADR = 14, 0.25, 1.0, 0.3, 1.0
 DPIV_K, DPIV_DAYS, HPIV_K, HPIV_BARS = 3, 120, 5, 300
 MAX_SESSIONS = 5                                   # 35 barras de 1h da sessão
-RISK_PCT, MAX_MARGIN_PCT = 0.01, 0.25            # RISK_PCT = risco no stop a 10x (base)
-BASE_LEV = 10
+EXPO_MULT = 5.0                                    # exposição = 5 × o capital (config gold_zones.exposure_x)
+MAX_LEV, CASH_BUFFER = 20, 0.98
 # (alvo em ADR abaixo de …, certeza histórica, alavancagem)
 LEV_TIERS = [(0.5, 0.85, 20), (1.0, 0.75, 10), (float("inf"), 0.70, 5)]
 DATA_DELAY = timedelta(minutes=16)
@@ -223,16 +225,41 @@ def certainty(target_adr: float) -> tuple[float, int]:
 
 
 def size(eq: float, cash: float, stop_pct: float, want_lev: int, levs: list[int]) -> tuple[float, int, float]:
-    """(margem, alavancagem, exposição). Margem fixa = a de 10x com risco RISK_PCT; a alavancagem escolhida
-    (5/10/20x) muda a exposição. Se a eToro não tiver essa alavancagem usa a maior permitida abaixo dela (mín. 5x)."""
-    if stop_pct <= 0 or eq <= 0:
+    """(margem, alavancagem, exposição). Exposição = EXPO_MULT × capital; a alavancagem da certeza (5/10/20x) define a
+    margem. Sem caixa para essa margem → alavancagem seguinte permitida (até 20x); nem a 20x → reduz a exposição."""
+    if stop_pct <= 0 or eq <= 0 or cash <= 0:
         return 0.0, 0, 0.0
-    ok = [lv for lv in levs if 5 <= lv <= want_lev]
-    if not ok:
+    allowed = sorted(lv for lv in levs if 5 <= lv <= MAX_LEV)
+    if not allowed:
         return 0.0, 0, 0.0
-    lev = max(ok)
-    m = round(min(RISK_PCT * eq / (BASE_LEV * stop_pct), cash, MAX_MARGIN_PCT * eq), 2)
+    expo, room = EXPO_MULT * eq, CASH_BUFFER * cash
+    for lev in [lv for lv in allowed if lv >= want_lev] or [allowed[-1]]:
+        if expo / lev <= room:
+            m = round(expo / lev, 2)
+            return (m, lev, m * lev) if m >= MIN_ORDER else (0.0, 0, 0.0)
+    lev = allowed[-1]
+    m = round(room, 2)
     return (m, lev, m * lev) if m >= MIN_ORDER else (0.0, 0, 0.0)
+
+
+def excluded_pnl(store, positions: list[dict], since: datetime) -> tuple[float, set[str]]:
+    """Resultado do Ouro desde `since` (aberto pela eToro + fechado estimado pela exposição) e os IDs das posições.
+    Para os disjuntores: o Ouro fica de fora (decisão do utilizador 2026-12-07)."""
+    ensure(store)
+    rows = store.query("SELECT * FROM gold_trades WHERE position_id IS NOT NULL AND opened_at >= ?", [since])
+    ids = {str(r) for r in rows["position_id"].to_list()} if rows.height else set()
+    live = {str(p.get("positionID")): p for p in positions}
+    total = 0.0
+    for r in rows.iter_rows(named=True):
+        pid = str(r["position_id"])
+        if pid in live:
+            total += float((live[pid].get("unrealizedPnL") or {}).get("pnL") or 0)
+        elif r["status"] == "closed":
+            entry = r["entry_fill"] or r["ref_price"]
+            exit_ = r["exit_price"] or r["stop_price"]          # fechada na eToro sem preço → stop
+            if entry and exit_ and r["exposure"]:
+                total += float(r["exposure"]) * (float(exit_) / float(entry) - 1)
+    return total, ids
 
 
 def sessions_between(d0: date, d1: date) -> int:
@@ -408,7 +435,8 @@ def refresh(store, hourly_fn, client=None, now: datetime | None = None) -> dict:
            + f" (+{a['target'] / px - 1:.2%}, " + ("resistência seguinte)" if a["target_is_level"] else "+1 ADR, sem resistência)"),
            a["target"], None),
           ("Certeza estimada → alavancagem", f"{a['certainty']:.0%} (alvo a {a['target_adr']:.2f} ADR) → {a['lev_plan']}x"
-           + f" (risco ≈ {RISK_PCT * a['lev_plan'] / BASE_LEV:.1%} do capital)", a["certainty"], None),
+           + f" — exposição {EXPO_MULT:.0f}× o capital, margem {EXPO_MULT / a['lev_plan']:.0%} do capital; "
+           + f"um stop custaria ≈ {EXPO_MULT * STOP_ADR * a['adr_pct']:.1%} do capital", a["certainty"], None),
           ("Relação GOLD/GLD", f"{ratio:.3f}" if ratio else "?", ratio, None)]
     ts = datetime.now(timezone.utc)
     store.execute("DELETE FROM gold_state")

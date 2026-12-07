@@ -547,7 +547,21 @@ class Radar:
             return
         from radar.trading import risk_guard
         try:
-            st = risk_guard.step(self.store, self._rsi_client(), self.s.data_dir, self.risk_cfg(), notify=self.send_system)
+            from datetime import date as _date, datetime as _dt, timezone as _tz
+
+            from radar.trading import gold as gd
+            start = _dt.combine(_date.fromisoformat(str(self.risk_cfg().get("start", risk_guard.DEFAULTS["start"]))),
+                                _dt.min.time(), _tz.utc)
+            gold_ids: set[str] = set()
+
+            def gold_pnl(positions):     # 2026-12-07: "Ouro fora dos disjuntores"
+                total, ids = gd.excluded_pnl(self.store, positions, start)
+                gold_ids.update(ids)
+                return total
+
+            st = risk_guard.step(self.store, self._rsi_client(), self.s.data_dir, self.risk_cfg(), notify=self.send_system,
+                                 excluded_pnl=gold_pnl if self.gold_cfg().get("enabled") else None,
+                                 exclude_ids=gold_ids)
             self.store.record_health("risk:step", ok=True)
             log.info("risk_guard", allow=st.allow, why=st.why)
         except Exception as exc:  # noqa: BLE001
@@ -645,15 +659,19 @@ class Radar:
         """Ouro: zonas de suporte + RSI 1h + ciclo + ADR, só long em ALTA (pedido 2026-12-07). check / manage / refresh."""
         if not self.gold_cfg().get("enabled"):
             return None
-        if step == "check" and not self._entries_ok("ouro"):
-            return None
+        if step == "check":       # fora dos disjuntores (2026-12-07) — só o kill switch o pára
+            from radar.trading import diag, risk_guard
+            kill = risk_guard.kill_status(self.s.data_dir)
+            if kill:
+                diag.log_check(self.store, "ouro", "RISCO", "entradas paradas", f"KILL SWITCH ligado ({kill})")
+                return None
         from datetime import date as _date, timedelta as _td
 
         from radar.sources.massive import MassiveSource
         from radar.trading import gold as gd
         from radar.trading.rsi_long import fetch_hourly
         try:
-            gd.RISK_PCT = float(self.gold_cfg().get("risk_pct", gd.RISK_PCT))
+            gd.EXPO_MULT = float(self.gold_cfg().get("exposure_x", gd.EXPO_MULT))
             c = self._rsi_client()
             today = _date.today()
             m = MassiveSource(self.s.secrets.massive_api_key)

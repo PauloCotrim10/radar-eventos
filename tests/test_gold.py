@@ -54,16 +54,17 @@ def test_downtrend_never_signals():
     assert a["trend"] == "BAIXA" and not a["signal"]
 
 
-def test_size_fixed_margin_leverage_sets_risk():
+def test_size_five_times_capital():
     levs = [1, 2, 5, 10, 20, 30, 50, 100]
-    m10, l10, e10 = gd.size(100_000, 50_000, 0.02, 10, levs)
-    assert l10 == 10 and abs(m10 - 5_000) < 1 and abs(e10 * 0.02 - 1_000) < 1      # base: 1% de risco
-    m20, l20, e20 = gd.size(100_000, 50_000, 0.02, 20, levs)
-    assert l20 == 20 and m20 == m10 and abs(e20 * 0.02 - 2_000) < 1                 # 20x: mesma margem, 2%
-    m5, l5, e5 = gd.size(100_000, 50_000, 0.02, 5, levs)
-    assert l5 == 5 and abs(e5 * 0.02 - 500) < 1
-    assert gd.size(100_000, 50_000, 0.02, 20, [1, 2, 10])[1] == 10                   # sem 20x → maior abaixo
-    assert gd.size(100_000, 50_000, 0.02, 10, [1, 2]) == (0.0, 0, 0.0)               # nunca abaixo de 5x
+    m, lv, ex = gd.size(100_000, 100_000, 0.02, 20, levs)
+    assert lv == 20 and abs(ex - 500_000) < 1 and abs(m - 25_000) < 1          # 5× o capital, margem 25%
+    m, lv, ex = gd.size(100_000, 100_000, 0.02, 10, levs)
+    assert lv == 10 and abs(m - 50_000) < 1
+    m, lv, ex = gd.size(100_000, 60_000, 0.02, 5, levs)                          # 5x pedia 100k de margem
+    assert lv == 10 and abs(ex - 500_000) < 1                                    # sobe para 10x (50k cabe)
+    m, lv, ex = gd.size(100_000, 10_000, 0.02, 10, levs)                         # nem a 20x cabe
+    assert lv == 20 and ex < 500_000 and m <= 10_000
+    assert gd.size(100_000, 50_000, 0.02, 10, [1, 2]) == (0.0, 0, 0.0)           # nunca abaixo de 5x
 
 
 def test_certainty_tiers():
@@ -107,3 +108,15 @@ def test_check_does_nothing_when_market_closed():
     sat = datetime(2026, 12, 5, 15, 0, tzinfo=timezone.utc)
     assert gd.check(st, _FakeClient(), lambda t: _bars(_uptrend_pullback()), now=sat) is None
     assert date(2026, 12, 5).weekday() == 5
+
+
+def test_excluded_pnl_open_and_closed():
+    st = Store(":memory:")
+    gd.ensure(st)
+    t0 = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
+    st.execute("INSERT INTO gold_trades (trade_id, status, position_id, entry_fill, ref_price, stop_price, exposure, "
+               "opened_at) VALUES ('a', 'open', '11', 4000, 4000, 3930, 500000, ?), "
+               "('b', 'closed', '12', 4000, 4000, 3930, 500000, ?)", [t0, t0])
+    total, ids = gd.excluded_pnl(st, [{"positionID": 11, "unrealizedPnL": {"pnL": 1234.0}}], t0 - timedelta(days=1))
+    assert ids == {"11", "12"}
+    assert abs(total - (1234.0 + 500000 * (3930 / 4000 - 1))) < 1e-6           # fechada sem preço → stop

@@ -347,8 +347,8 @@ momentum_stocks:                     # FASE 0b (aprovada 2026-12-03) — radar/t
 
 gold_zones:                          # OURO (pedido do utilizador 2026-12-07) — radar/trading/gold.py — eToro DEMO, GOLD
   enabled: true                      # só LONG em tendência de ALTA: toca suporte + RSI 1h ≤ 40 + ciclo ≤ 25; stop 1 ADR; alvo = resistência seguinte
-  risk_pct: 0.01                     # risco no stop a 10x (base); backtest 78% de acerto (OOS 76%), ~16 trades/ano, +0,2R por trade
-                                     # 2026-12-07: alavancagem 5x/10x/20x pela certeza (alvo ≥1 / 0,5–1 / <0,5 ADR) → risco 0,5/1/2%
+  exposure_x: 5.0                    # 2026-12-07 (utilizador): exposição = 5 × o capital por trade → backtest +27%/ano, DD −18% (MC p95 −34%)
+                                     # alavancagem 5x/10x/20x pela certeza (alvo ≥1 / 0,5–1 / <0,5 ADR) → margem 100% / 50% / 25% do capital
 
 risk_guard:                          # DISJUNTORES (prompt #2 secção 4, 2026-12-03) — radar/trading/risk_guard.py — todas as estratégias DEMO
   enabled: true                      # verificado de 15 em 15 min; só bloqueia ENTRADAS (stops/alvos/reconciliações continuam)
@@ -358,5 +358,7 @@ risk_guard:                          # DISJUNTORES (prompt #2 secção 4, 2026-1
   dd_resume: 0.05                    # retoma quando o drawdown volta abaixo de 5%
   daily_loss: 0.03                   # perda ≥ 3% no dia → sem entradas até ao dia seguinte
   weekly_loss: 0.06                  # perda ≥ 6% na semana → sem entradas até segunda
+                                     # 2026-12-07 (utilizador): o OURO fica FORA dos disjuntores (resultado excluído, nunca
+                                     # parado nem cortado por eles) — só o kill switch o pára
   # kill switch manual: python -m radar killswitch on [--close-all] | off | status  (ficheiro KILL_SWITCH na pasta de dados)
 
