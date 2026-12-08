@@ -63,10 +63,11 @@ s_rank, s_checks = load("strategy_rank"), load("strategy_checks")
 p_review, p_closes = load("position_review"), load("position_closes")
 pipe_div, pipe_mom, pipe_comp = load("pipe_div"), load("pipe_mom"), load("pipe_compass")
 g_state, g_levels, g_bars, g_trades = load("gold_state"), load("gold_levels"), load("gold_bars"), load("gold_trades")
+i_state, i_trades = load("intra_state"), load("intra_trades")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
                 "Shadow (técnico)", "Consolidação, RSI e tendência", "🔥 Rank global", "🛠 Debug estratégias", "📌 Posições abertas",
-                "🧭 Fase 0b — na calha", "🥇 Ouro"])
+                "🧭 Fase 0b — na calha", "🥇 Ouro", "⚡ Intradiário"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -665,3 +666,41 @@ with tabs[14]:
                "na resistência seguinte, stop 1 ADR): ≈ +0,2R por trade, ~16 trades por ano. Em 2023 acertou só 61%. "
                "O backtest só via a sessão de NY; o GOLD negoceia ~23 h, por isso o stop pode ser tocado de noite — risco "
                "que o backtest não mediu. Conta virtual — não é aconselhamento.")
+
+
+# ------------------------------------------------------------------------------------------ intradiário (pedido 2026-12-07)
+with tabs[15]:
+    from radar.trading import intraday as _it
+    st.subheader("⚡ Intradiário ETFs — 9 regras, só a favor da tendência, tudo fechado às 15:55 NY")
+    st.caption("ORB: faixa dos primeiros 15/30 min; rompimento no sentido da tendência diária até às 12:00 → entra; stop no "
+               "outro lado da faixa; alvo 1R ou fecho. NOISE: zona de ruído (média de 14 dias do movimento desde a "
+               "abertura à mesma hora × k); às 10:00, 10:30 … 15:30, fecho fora da zona no sentido da tendência → entra; "
+               "volta à zona (ou cruza a VWAP) → sai; stop de catástrofe 2,5× a zona. Exposição de cada regra = "
+               f"{_it.EXPO_X:g} × peso × capital (configurável). Sinais com as velas de 5 min da própria eToro.")
+    if i_state.is_empty():
+        st.info("Ainda sem cálculo (corre 4 min depois de o radar arrancar e a cada 15 min na sessão de NY).")
+    else:
+        st.dataframe(i_state.sort("ordem").drop("ordem"), hide_index=True, use_container_width=True, column_config={
+            "ticker": "ETF", "rule": "Regra", "peso": st.column_config.NumberColumn("Peso", format="percent"),
+            "tendencia": "Tendência", "preco": st.column_config.NumberColumn("Preço", format="%.2f"),
+            "nivel_cima": st.column_config.NumberColumn("Nível de cima (faixa/zona)", format="%.2f"),
+            "nivel_baixo": st.column_config.NumberColumn("Nível de baixo", format="%.2f"),
+            "estado": "Estado", "updated_at": st.column_config.DatetimeColumn("Atualizado", format="HH:mm")})
+    st.markdown("**Trades**")
+    if i_trades.is_empty():
+        st.info("Ainda sem trades.")
+    else:
+        t = i_trades.sort("opened_at", descending=True, nulls_last=True).with_columns(
+            res=pl.when(pl.col("side") == "long").then(1.0).otherwise(-1.0)
+            * (pl.col("exit_price") / pl.coalesce("entry_fill", "ref_price") - 1))
+        st.dataframe(t.select("session", "ticker", "rule", "side", "status", "exposure", "leverage", "entry_fill",
+                              "ref_price", "stop_price", "target_price", "exit_price", "res", "note"),
+                     hide_index=True, use_container_width=True, column_config={
+                         "session": "Dia", "side": "Sentido", "exposure": st.column_config.NumberColumn("Exposição", format="$%.0f"),
+                         "res": st.column_config.NumberColumn("Resultado no ativo", format="percent"), "note": "Nota"})
+    st.markdown("**Backtest (barras de 5 min, dez/2021–dez/2026, sem alavancagem)**")
+    st.dataframe(pl.DataFrame(_it.BACKTEST), hide_index=True, use_container_width=True, column_config={
+        "dia_22_24": st.column_config.NumberColumn("Por dia 2022–24", format="percent"),
+        "dia_25_26": st.column_config.NumberColumn("Por dia 2025–26", format="percent")})
+    st.caption(_it.BACKTEST_NOTE + " Objetivo do utilizador: 1%/dia — esta carteira NÃO lá chega; é o melhor que passou "
+               "no teste honesto. O teste verdadeiro é este paper trading. Conta virtual — não é aconselhamento.")

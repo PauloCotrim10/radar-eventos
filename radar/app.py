@@ -691,6 +691,57 @@ class Radar:
                 self._trading_error(f"gold:{step}", exc)
             return None
 
+    def intra_cfg(self) -> dict:
+        return self.s.get("intraday_etfs", {}) or {}
+
+    def intra_step(self, step: str) -> dict | int | None:
+        """Carteira intradiária de ETFs (9 regras, pedido 2026-12-07 "Paper-trade portfolio"). step | refresh."""
+        if not self.intra_cfg().get("enabled"):
+            return None
+        from datetime import date as _date, timedelta as _td
+
+        from radar.sources.massive import MassiveSource
+        from radar.trading import intraday as it
+        try:
+            it.EXPO_X = float(self.intra_cfg().get("exposure_x", it.EXPO_X))
+            c = self._rsi_client()
+            m = MassiveSource(self.s.secrets.massive_api_key)
+
+            def hist(t, a, b):
+                rows, url = [], f"/v2/aggs/ticker/{t}/range/5/minute/{a}/{b}"
+                params: dict | None = {"limit": 50000, "adjusted": "true", "sort": "asc"}
+                while url:
+                    js = m.get_json(url, params, ttl=3600 * 12) or {}
+                    rows += js.get("results") or []
+                    url, params = js.get("next_url"), None
+                import polars as _pl
+                if not rows:
+                    return _pl.DataFrame()
+                return _pl.DataFrame(rows).select(
+                    ts=_pl.from_epoch(_pl.col("t"), time_unit="ms").dt.replace_time_zone("UTC"),
+                    open=_pl.col("o").cast(_pl.Float64), high=_pl.col("h").cast(_pl.Float64),
+                    low=_pl.col("l").cast(_pl.Float64), close=_pl.col("c").cast(_pl.Float64),
+                    volume=_pl.col("v").cast(_pl.Float64))
+
+            def closes(t, session: _date):
+                df = self.store.query("SELECT close FROM (SELECT date, close FROM prices_daily WHERE ticker = ? "
+                                      "AND date < ? ORDER BY date DESC LIMIT 60) ORDER BY date", [t, session])
+                return df["close"].to_list() if df.height else []
+
+            if step == "step":
+                res = it.step(self.store, c, hist, closes, entries_ok=self._entries_ok(it.STRATEGY),
+                              notify=self.send_system)
+            else:
+                res = it.refresh(self.store, c, hist, closes)
+            self.store.record_health(f"intra:{step}", ok=True)
+            return res
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health(f"intra:{step}", ok=False, error=str(exc))
+            log.error("intra_failed", step=step, error=str(exc)[:300])
+            if step != "refresh":
+                self._trading_error(f"intra:{step}", exc)
+            return None
+
     def pipeline_step(self) -> dict:
         """Tickers na calha da fase 0b (Divergência RSI 1h + Momentum ações) com convicção 0–100 → dashboard."""
         from datetime import date as _date, timedelta as _td

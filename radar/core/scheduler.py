@@ -153,6 +153,14 @@ def build_scheduler(radar) -> BlockingScheduler:
                       args=["refresh"], id="gold:refresh", misfire_grace_time=1800)   # separador 🥇 Ouro
         sched.add_job(radar.gold_step, args=["refresh"], id="gold:startup",
                       next_run_time=datetime.now(sched.timezone) + timedelta(minutes=3))
+    if radar.intra_cfg().get("enabled"):   # carteira intradiária de ETFs (9 regras, pedido 2026-12-07)
+        ny = "America/New_York"
+        sched.add_job(radar.intra_step, CronTrigger(day_of_week="mon-fri", hour="9-15", minute="*", timezone=ny),
+                      args=["step"], id="intra:step", misfire_grace_time=50, max_instances=1, coalesce=True)
+        sched.add_job(radar.intra_step, CronTrigger(day_of_week="mon-fri", hour="9-16", minute="4,19,34,49", timezone=ny),
+                      args=["refresh"], id="intra:refresh", misfire_grace_time=600)   # separador ⚡ Intradiário
+        sched.add_job(radar.intra_step, args=["refresh"], id="intra:startup",
+                      next_run_time=datetime.now(sched.timezone) + timedelta(minutes=4))
     if radar.div_cfg().get("enabled") or radar.mom_cfg().get("enabled"):   # separador "na calha" (2026-12-03)
         sched.add_job(radar.pipeline_step, CronTrigger(day_of_week="mon-fri", hour="9-16", minute=20,
                                                        timezone="America/New_York"),
