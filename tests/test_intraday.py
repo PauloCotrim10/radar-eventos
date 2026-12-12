@@ -122,3 +122,38 @@ def test_noise_enters_once_per_checkpoint(monkeypatch):
 def test_market_closed_does_nothing():
     st = Store(":memory:")
     assert it.step(st, None, _hist, _up, now=datetime(2026, 12, 5, 15, 0, tzinfo=timezone.utc)) == {"open": False}
+
+
+class _LockClient:
+    def __init__(self, positions):
+        self.positions, self.updates = positions, []
+
+    def portfolio(self):
+        return {"positions": self.positions}
+
+    def update_stop(self, pid, rate, request_id=None, trailing=False):
+        self.updates.append((pid, rate, trailing))
+
+    def symbol(self, iid):
+        return "X"
+
+
+def _pos(pid, buy, entry, price, stop, margin, pnl, tsl=False):
+    return {"positionID": pid, "instrumentID": 1, "isBuy": buy, "openRate": entry, "stopLossRate": stop, "amount": margin,
+            "isTslEnabled": tsl, "unrealizedPnL": {"pnL": pnl, "closeRate": price}}
+
+
+def test_profit_lock_moves_stop_into_profit_with_trailing():
+    from radar.trading import conviction as cv
+    st = Store(":memory:")
+    c = _LockClient([
+        _pos(1, False, 343.91, 338.58, 347.19, 5000, 1550),       # short +31% → tranca
+        _pos(2, True, 100.0, 104.0, 95.0, 1000, 80),              # +8% → nada
+        _pos(3, True, 100.0, 120.0, 112.0, 1000, 200, tsl=True),  # já em ganho e móvel, melhor que o novo → nada
+        _pos(4, True, 100.0, 120.0, 105.0, 1000, 200, tsl=False), # stop em ganho mas pior → sobe para 110
+    ])
+    moved = cv.profit_lock_all(st, c, at=0.10, lock=0.5)
+    assert len(moved) == 2
+    (p1, r1, t1), (p4, r4, t4) = c.updates
+    assert p1 == 1 and abs(r1 - (343.91 - 0.5 * (343.91 - 338.58))) < 1e-3 and t1
+    assert p4 == 4 and abs(r4 - 110.0) < 1e-9 and t4

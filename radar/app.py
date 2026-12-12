@@ -777,8 +777,10 @@ class Radar:
             cv.EXEMPT = set(cfg.get("exempt", sorted(cv.EXEMPT)) or [])
             trail = {"enabled": bool(cfg.get("profit_trail", True)), "lock": cfg.get("trail_lock", 0.5),
                      "trail_min": cfg.get("trail_min", 0.015), "trail_max": cfg.get("trail_max", 0.03)}
-            moved = cv.breakeven_all(self.store, self._rsi_client(), trigger=float(cfg.get("breakeven_at", 0.04)),
-                                     notify=self.send_system, trail=trail)
+            moved = cv.profit_lock_all(self.store, self._rsi_client(), at=float(cfg.get("lock_at_pnl", 0.10)),
+                                       lock=float(cfg.get("lock_share", 0.5)), notify=self.send_system)  # 2026-12-10
+            moved += cv.breakeven_all(self.store, self._rsi_client(), trigger=float(cfg.get("breakeven_at", 0.04)),
+                                      notify=self.send_system, trail=trail)
         except Exception as exc:  # noqa: BLE001
             self.store.record_health("positions:breakeven", ok=False, error=str(exc))
             log.error("positions_breakeven_failed", error=str(exc)[:300])

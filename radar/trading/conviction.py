@@ -321,6 +321,62 @@ def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | No
     return out
 
 
+STOP_TABLES = ("rsi_trades", "tf_trades", "consol_trades", "div_trades", "mom_trades", "gold_trades", "intra_trades")
+
+
+def lock_stop(side: int, entry: float, price: float, lock: float) -> float:
+    """Stop que tranca `lock` do ganho atual no preço (0,5 → metade do caminho entre a entrada e o preço)."""
+    return entry + lock * (price - entry)
+
+
+def profit_lock_all(store, client, at: float = 0.10, lock: float = 0.5, now: datetime | None = None,
+                    notify=None) -> list[str]:
+    """REGRA (pedido do utilizador 2026-12-10): TODAS as posições (qualquer estratégia, isentas incluídas) com
+    resultado ≥ `at` sobre o valor investido (o % que a eToro mostra) → stop para um nível de GANHO (tranca `lock`
+    do ganho no preço) e stop MÓVEL (trailing) da eToro a partir daí. Nunca afasta um stop já melhor; se o stop já
+    está do lado do ganho mas fixo, liga o trailing nesse mesmo nível."""
+    now = now or datetime.now(timezone.utc)
+    ensure(store)
+    origin = origin_map(store)
+    out = []
+    for p in client.portfolio().get("positions") or []:
+        pid, iid = str(p.get("positionID")), int(p.get("instrumentID"))
+        u = p.get("unrealizedPnL") or {}
+        margin, pnl = float(p.get("amount") or 0), float(u.get("pnL") or 0)
+        s = 1 if p.get("isBuy") else -1
+        entry, price = float(p.get("openRate") or 0), float(u.get("closeRate") or 0)
+        stop = float(p.get("stopLossRate") or 0) or None
+        if margin <= 0 or entry <= 0 or price <= 0 or pnl / margin < at or s * (price - entry) <= 0:
+            continue
+        new = lock_stop(s, entry, price, lock)
+        better = stop is not None and s * (stop - new) >= 0
+        if better and p.get("isTslEnabled"):
+            continue                                           # já trancado e a seguir o preço
+        new = stop if better else new
+        o = origin.get(pid) or {}
+        ticker = o.get("ticker") or _symbol(client, iid)
+        try:
+            client.update_stop(int(pid), round(new, 4), request_id=f"lock|{pid}|{now:%Y%m%d%H%M}", trailing=True)
+        except Exception as exc:  # noqa: BLE001 — tenta outra vez na verificação seguinte
+            diag.log_check(store, "posicoes", ticker, "tranca de lucro falhou", str(exc)[:200])
+            continue
+        if o.get("table") in STOP_TABLES:
+            try:
+                store.execute(f"UPDATE {o['table']} SET stop_price = ?, updated_at = ? WHERE position_id = ?",
+                              [round(new, 4), now, pid])
+            except Exception:  # noqa: BLE001 — registo auxiliar; o stop na eToro já foi movido
+                pass
+        locked = s * (new / entry - 1)
+        diag.log_check(store, "posicoes", ticker, "LUCRO TRANCADO",
+                       f"{pnl / margin:+.1%} sobre o investido: stop {stop} → {new:.4f} ({locked:+.2%} no preço), trailing")
+        out.append(ticker)
+        if notify:
+            notify(f"🔒 <b>{LABEL}</b> — {ticker} ({o.get('strategy') or 'manual'}) {'LONG' if s > 0 else 'SHORT'} a "
+                   f"{pnl / margin:+.1%} sobre o investido (${pnl:+,.0f}): stop movido de {stop} para {new:.4f} "
+                   f"(tranca {locked:+.2%} no preço) e passa a MÓVEL — segue o preço a partir daqui.")
+    return out
+
+
 def target_for(strategy: str, direction: str, entry: float, prev_close: float | None) -> float:
     if strategy == "Short de gaps" and prev_close:
         return float(prev_close)
