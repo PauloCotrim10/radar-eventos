@@ -23,6 +23,7 @@ Massive e tendência das cotações diárias guardadas.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -223,13 +224,27 @@ def _levs(client, ticker: str, side: str) -> list[int]:
                    for v in c.get("leverageValues") or []})
 
 
+_CAP_RE = re.compile(r"MaxLeverage setting \[(\d+)\]")
+
+
+def lev_cap(store, ticker: str) -> int | None:
+    """Alavancagem máxima que a conta eToro aceita neste ativo, aprendida da última recusa 'exceeds User MaxLeverage
+    setting [N]' (definição da conta, não da elegibilidade). None = sem limite conhecido."""
+    r = store.one("SELECT note FROM intra_trades WHERE ticker = ? AND status = 'rejected' AND note LIKE '%MaxLeverage%' "
+                  "ORDER BY updated_at DESC LIMIT 1", [ticker])
+    m = _CAP_RE.search(r[0] or "") if r else None
+    return int(m.group(1)) if m else None
+
+
 def _open(store, client, *, ticker, rule, side, price, stop, target, weight, session, now, why, notify) -> None:
     n = store.one("SELECT count(*) FROM intra_trades WHERE ticker = ? AND session = ?", [ticker, session])[0]
     tid = f"intra|{ticker}|{session:%Y%m%d}|{n + 1}"
     sd = "long" if side > 0 else "short"
     iid = client.instrument_id(ticker)
     eq, cash = account(client)
-    margin, lev, expo = size(eq, cash, weight, _levs(client, ticker, sd))
+    cap = lev_cap(store, ticker)
+    levs = [lv for lv in _levs(client, ticker, sd) if cap is None or lv <= cap]
+    margin, lev, expo = size(eq, cash, weight, levs)
     row = {"trade_id": tid, "session": session, "ticker": ticker, "rule": rule, "side": sd, "instrument_id": iid,
            "ref_price": price, "stop_price": round(stop, 4), "target_price": round(target, 4) if target else None,
            "updated_at": datetime.now(timezone.utc)}
@@ -337,8 +352,10 @@ def step(store, client, hist_fn, closes_fn, now: datetime | None = None, entries
                 tg = r["target_price"]
                 if tg and ((r["side"] == "long" and bid >= tg) or (r["side"] == "short" and 0 < ask <= tg)):
                     out["exits"] += _close(store, client, r, f"alvo {tg:.2f}", bid if r["side"] == "long" else ask, notify)
-            done = store.one("SELECT 1 FROM intra_trades WHERE ticker = ? AND session = ?",
-                             [tk, session])
+            # uma entrada por dia; uma recusa por alavancagem acima do limite da conta pode ser repetida (já com o limite)
+            done = store.one("SELECT 1 FROM intra_trades WHERE ticker = ? AND session = ? AND NOT (status = 'rejected' "
+                             "AND note LIKE '%MaxLeverage%') UNION ALL SELECT 1 FROM intra_trades WHERE ticker = ? AND "
+                             "session = ? AND status = 'rejected' HAVING count(*) >= 3", [tk, session, tk, session])
             if done or not entries_ok or ctx["trend"] == 0 or t >= ORB_UNTIL or mins_open < p["mins"]:
                 continue
             if "orb" not in ctx:                             # faixa de abertura: uma vez por dia

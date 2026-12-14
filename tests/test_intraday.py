@@ -157,3 +157,21 @@ def test_profit_lock_moves_stop_into_profit_with_trailing():
     (p1, r1, t1), (p4, r4, t4) = c.updates
     assert p1 == 1 and abs(r1 - (343.91 - 0.5 * (343.91 - 338.58))) < 1e-3 and t1
     assert p4 == 4 and abs(r4 - 110.0) < 1e-9 and t4
+
+
+class _CapClient(FakeClient):
+    """Conta com limite de alavancagem 1x: a ordem a mais de 1x é recusada (assíncrona, como na eToro)."""
+    def order_lookup(self, oid):
+        if self.orders[int(oid) - 1][3] > 1:
+            return {"status": {"id": 4, "errorMessage": "Requested value: 20 exceeds User MaxLeverage setting [1]"}}
+        return super().order_lookup(oid)
+
+
+def test_orb_learns_account_leverage_cap_and_retries(monkeypatch):
+    st = _setup(monkeypatch, [("GLD", "ORB", {"mins": 30, "tgt": None}, 0.5)])
+    c = _CapClient(np.full(78, 100.0), price=101.0)
+    now = datetime.combine(SESSION, time(10, 40), NY)
+    assert it.step(st, c, _hist, _up, now=now)["entries"] == 1 and c.orders[0][3] == 20
+    assert it.step(st, c, _hist, _up, now=now + timedelta(minutes=1))["entries"] == 1   # recusada → repete a 1x
+    assert it.lev_cap(st, "GLD") == 1 and c.orders[1][3] == 1
+    assert it.step(st, c, _hist, _up, now=now + timedelta(minutes=2))["entries"] == 0   # já entrou: 1 por dia
