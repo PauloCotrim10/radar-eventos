@@ -161,6 +161,10 @@ def build_scheduler(radar) -> BlockingScheduler:
                       args=["refresh"], id="intra:refresh", misfire_grace_time=600)   # separador ⚡ Intradiário
         sched.add_job(radar.intra_step, args=["refresh"], id="intra:startup",
                       next_run_time=datetime.now(sched.timezone) + timedelta(minutes=4))
+    if radar.smc_cfg().get("enabled"):   # SMC Bennett (pedido 2026-12-16): forex/ouro 24/5 + ações na sessão de NY
+        sched.add_job(radar.smc_step, CronTrigger(day_of_week="mon-fri,sun", minute="1,16,31,46"), id="smc:step",
+                      misfire_grace_time=300, max_instances=1, coalesce=True)   # 1 min depois de cada vela de 15 min
+        sched.add_job(radar.smc_step, id="smc:startup", next_run_time=datetime.now(sched.timezone) + timedelta(minutes=5))
     if radar.div_cfg().get("enabled") or radar.mom_cfg().get("enabled"):   # separador "na calha" (2026-12-03)
         sched.add_job(radar.pipeline_step, CronTrigger(day_of_week="mon-fri", hour="9-16", minute=20,
                                                        timezone="America/New_York"),

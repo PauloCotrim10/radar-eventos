@@ -742,6 +742,27 @@ class Radar:
                 self._trading_error(f"intra:{step}", exc)
             return None
 
+    def smc_cfg(self) -> dict:
+        return self.s.get("smc_bennett", {}) or {}
+
+    def smc_step(self) -> dict | None:
+        """SMC do Justin Bennett (pedido 2026-12-16): analisa, entra/sai e atualiza o separador 🧱 SMC."""
+        if not self.smc_cfg().get("enabled"):
+            return None
+        from radar.trading import smc
+        try:
+            smc.RISK_PCT = float(self.smc_cfg().get("risk_pct", smc.RISK_PCT))
+            smc.MAX_EXPO_X = float(self.smc_cfg().get("max_expo_x", smc.MAX_EXPO_X))
+            res = smc.step(self.store, self._rsi_client(), entries_ok=self._entries_ok(smc.STRATEGY),
+                           notify=self.send_system)
+            self.store.record_health("smc:step", ok=True)
+            return res
+        except Exception as exc:  # noqa: BLE001
+            self.store.record_health("smc:step", ok=False, error=str(exc))
+            log.error("smc_failed", error=str(exc)[:300])
+            self._trading_error("smc:step", exc)
+            return None
+
     def pipeline_step(self) -> dict:
         """Tickers na calha da fase 0b (Divergência RSI 1h + Momentum ações) com convicção 0–100 → dashboard."""
         from datetime import date as _date, timedelta as _td

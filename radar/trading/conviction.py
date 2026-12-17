@@ -73,6 +73,8 @@ _SOURCES = [
                     "NULL::DOUBLE AS prev_close FROM gold_trades WHERE position_id IS NOT NULL"),
     ("intra_trades", "SELECT position_id, ticker, 'Intradiário ETFs' AS strategy, side AS direction, "
                      "NULL::DOUBLE AS prev_close FROM intra_trades WHERE position_id IS NOT NULL"),
+    ("smc_trades", "SELECT position_id, ticker, 'SMC Bennett' AS strategy, side AS direction, "
+                   "NULL::DOUBLE AS prev_close FROM smc_trades WHERE position_id IS NOT NULL"),
 ]
 
 
@@ -321,7 +323,7 @@ def breakeven_all(store, client, trigger: float = BE_TRIGGER, now: datetime | No
     return out
 
 
-STOP_TABLES = ("rsi_trades", "tf_trades", "consol_trades", "div_trades", "mom_trades", "gold_trades", "intra_trades")
+STOP_TABLES = ("rsi_trades", "tf_trades", "consol_trades", "div_trades", "mom_trades", "gold_trades", "intra_trades", "smc_trades")
 
 
 def lock_stop(side: int, entry: float, price: float, lock: float) -> float:

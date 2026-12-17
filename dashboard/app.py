@@ -64,10 +64,11 @@ p_review, p_closes = load("position_review"), load("position_closes")
 pipe_div, pipe_mom, pipe_comp = load("pipe_div"), load("pipe_mom"), load("pipe_compass")
 g_state, g_levels, g_bars, g_trades = load("gold_state"), load("gold_levels"), load("gold_bars"), load("gold_trades")
 i_state, i_trades = load("intra_state"), load("intra_trades")
+smc_state, smc_trades = load("smc_state"), load("smc_trades")
 
 tabs = st.tabs(["Visão geral", "Ranking", "Sinais", "Ticker", "Desempenho ao vivo", "Paper trading", "Social", "Saúde",
                 "Shadow (técnico)", "Consolidação, RSI e tendência", "🔥 Rank global", "🛠 Debug estratégias", "📌 Posições abertas",
-                "🧭 Fase 0b — na calha", "🥇 Ouro", "⚡ Intradiário"])
+                "🧭 Fase 0b — na calha", "🥇 Ouro", "⚡ Intradiário", "🧱 SMC"])
 
 # ------------------------------------------------------------------------------------------ visão geral
 with tabs[0]:
@@ -704,3 +705,52 @@ with tabs[15]:
         "dia_25_26": st.column_config.NumberColumn("Por dia 2025–26", format="percent")})
     st.caption(_it.BACKTEST_NOTE + " Objetivo do utilizador: 1%/dia — esta carteira NÃO lá chega; é o melhor que passou "
                "no teste honesto. O teste verdadeiro é este paper trading. Conta virtual — não é aconselhamento.")
+
+
+# ------------------------------------------------------------------------------------------ SMC (Justin Bennett)
+with tabs[16]:
+    st.subheader("🧱 SMC — CHoCH, pullback e entrada em força (método do Justin Bennett)")
+    st.caption("Passos: 1) mudança de carácter na estrutura de 1 h (quebra contra a tendência anterior) → 2) esperar o pullback à "
+               "zona 62–79% da perna → 3) entrar quando aparece uma vela forte de 15 min na direção certa. Stop além do "
+               "pullback, alvo 3R, máximo 5 dias. Forex e ouro 24/5; ações e ETFs só com a bolsa de NY aberta. "
+               "Atualiza de 15 em 15 min. Conta virtual — não é aconselhamento.")
+    if smc_state.is_empty():
+        st.info("Ainda sem cálculo (corre 5 min depois de o radar arrancar e a cada 15 min).")
+    else:
+        near = (smc_state.filter((pl.col("nivel") >= 1) | pl.col("posicao_aberta"))
+                .with_columns(direcao=pl.col("side").str.to_uppercase(), ad=pl.col("dist_zona").abs())
+                .sort(["posicao_aberta", "nivel", "ad"], descending=[True, True, False], nulls_last=True))
+        a, b, c = st.columns(3)
+        a.metric("Prontos a entrar (no pullback)", near.filter(pl.col("nivel") >= 2).height)
+        b.metric("À espera do pullback", near.filter(pl.col("nivel") == 1).height)
+        c.metric("Posições abertas", near.filter(pl.col("posicao_aberta")).height)
+        st.markdown("**Na calha — mais perto de abrir primeiro**")
+        st.dataframe(near.select("posicao_aberta", "ticker", "direcao", "fase", "preco", "zona_de", "zona_ate",
+                                 "dist_zona", "stop_previsto", "extremo_perna", "updated_at"),
+                     hide_index=True, use_container_width=True, column_config={
+                         "posicao_aberta": st.column_config.CheckboxColumn("Posição aberta", disabled=True),
+                         "ticker": "Ativo", "direcao": "Procuro", "fase": "Fase",
+                         "preco": st.column_config.NumberColumn("Preço", format="%.5g"),
+                         "zona_de": st.column_config.NumberColumn("Zona de", format="%.5g"),
+                         "zona_ate": st.column_config.NumberColumn("Zona até", format="%.5g"),
+                         "dist_zona": st.column_config.NumberColumn("Falta até à zona", format="percent",
+                                                                     help="≤ 0 = já está ou passou pela zona"),
+                         "stop_previsto": st.column_config.NumberColumn("Stop previsto", format="%.5g"),
+                         "extremo_perna": st.column_config.NumberColumn("Extremo da perna", format="%.5g"),
+                         "updated_at": st.column_config.DatetimeColumn("Atualizado", format="HH:mm")})
+        st.caption(f"Sem setup agora: {', '.join(sorted(set(smc_state['ticker']) - set(near['ticker'])))}")
+    st.markdown("**Trades**")
+    if smc_trades.is_empty():
+        st.info("Ainda sem trades.")
+    else:
+        t = smc_trades.sort("opened_at", descending=True, nulls_last=True).with_columns(
+            res=pl.when(pl.col("side") == "long").then(1.0).otherwise(-1.0)
+            * (pl.col("exit_price") / pl.coalesce("entry_fill", "ref_price") - 1))
+        st.dataframe(t.select("opened_at", "ticker", "side", "status", "exposure", "leverage", "entry_fill", "ref_price",
+                              "stop_price", "target_price", "exit_price", "res", "note"),
+                     hide_index=True, use_container_width=True, column_config={
+                         "opened_at": st.column_config.DatetimeColumn("Aberta", format="DD/MM HH:mm"), "side": "Sentido",
+                         "exposure": st.column_config.NumberColumn("Exposição", format="$%.0f"),
+                         "res": st.column_config.NumberColumn("Resultado no ativo", format="percent"), "note": "Nota"})
+    st.caption("Teste honesto antes de ligar (ETFs e EURUSD 2022–26): sem vantagem robusta — o paper trading serve para "
+               "comparar com os outros métodos ao vivo.")
